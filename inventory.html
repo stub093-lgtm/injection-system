@@ -208,7 +208,24 @@ const INV = (() => {
         return { kg: t === 'out' ? -qty : qty };
     }
 
-    return { round2, fmtKg, TYPE_LABEL, materialName, stockByMaterial, openDraws, bagsOf, status, computeDelta };
+    // 原料單價（元/kg）：最近進價＋移動加權平均。只吃同一個原料的異動
+    // 只有填了單價的進料會改變平均；其他異動只增減庫存量。庫存 ≤ 0 時，平均價直接等於這次進價
+    // 回傳 { last, avg, lastDate }，沒有任何單價時 last、avg 為 null
+    function priceStats(moves) {
+        const list = moves.slice().sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.createdAt || '').localeCompare(b.createdAt || ''));
+        let stock = 0, avg = null, last = null, lastDate = '';
+        for (const mv of list) {
+            const kg = Number(mv.kg) || 0, price = Number(mv.price);
+            if (mv.type === 'in' && price > 0 && kg > 0) {
+                avg = (stock > 0 && avg != null) ? (stock * avg + kg * price) / (stock + kg) : price;
+                last = price; lastDate = mv.date || '';
+            }
+            stock += kg;
+        }
+        return { last, avg: avg == null ? null : round2(avg), lastDate };
+    }
+
+    return { round2, fmtKg, TYPE_LABEL, materialName, stockByMaterial, openDraws, bagsOf, status, computeDelta, priceStats };
 })();
 if (typeof module !== 'undefined') module.exports = INV;
 </script>
@@ -300,23 +317,42 @@ function startListeners() {
 const stamp = () => ({ updatedAt: new Date().toISOString(), updatedBy: window.currentUser?.email || '' });
 const strip = ({ id, ...rest }) => rest;
 
+// 進出異動後重算該原料的最近進價／平均價，寫回 invMaterials（報價試算讀這裡，不必監聽 invMoves）
+// 另外一筆寫入：權限不足時只記 console，不影響進出紀錄本身
+function syncMaterialPrice(materialId, moves) {
+    const m = window.inv.materials.find(x => x.id === materialId);
+    if (!m) return;
+    const p = INV.priceStats(moves.filter(x => x.materialId === materialId));
+    if (p.last == null && m.lastPrice == null) return;
+    if (p.last === m.lastPrice && p.avg === m.avgPrice && p.lastDate === m.lastPriceDate) return;
+    fs.setDoc(fs.doc(db, COL.materials, materialId), { lastPrice: p.last, avgPrice: p.avg, lastPriceDate: p.lastDate, ...stamp() }, { merge: true })
+        .catch(e => console.warn('原料單價寫回失敗', e.code || e));
+}
+
 window.api = {
     async signIn(email, pw) { await fa.signInWithEmailAndPassword(auth, email.trim(), pw); },
     async logout() { await fa.signOut(auth); },
     newId(col) { return fs.doc(fs.collection(db, COL[col])).id; },
-    saveMaterial(m) { bg(fs.setDoc(fs.doc(db, COL.materials, m.id), { ...strip(m), ...stamp() })); },
+    // merge：保留雲端算好的 lastPrice／avgPrice（設定表單沒有這些欄位）
+    saveMaterial(m) { bg(fs.setDoc(fs.doc(db, COL.materials, m.id), { ...strip(m), ...stamp() }, { merge: true })); },
     deleteMaterial(id) { bg(fs.deleteDoc(fs.doc(db, COL.materials, id))); },
     saveSupplier(s) { bg(fs.setDoc(fs.doc(db, COL.suppliers, s.id), { ...strip(s), ...stamp() })); },
     deleteSupplier(id) { bg(fs.deleteDoc(fs.doc(db, COL.suppliers, id))); },
     addMove(mv) {
+        const createdAt = new Date().toISOString();
         bg(fs.setDoc(fs.doc(db, COL.moves, mv.id), {
             ...strip(mv),
-            createdAt: new Date().toISOString(),
+            createdAt,
             createdBy: window.currentUser.email,
             createdByName: window.currentUser.name || ''
         }));
+        syncMaterialPrice(mv.materialId, [...window.inv.moves, { ...mv, createdAt }]);
     },
-    deleteMove(id) { bg(fs.deleteDoc(fs.doc(db, COL.moves, id))); }
+    deleteMove(id) {
+        const mv = window.inv.moves.find(x => x.id === id);
+        bg(fs.deleteDoc(fs.doc(db, COL.moves, id)));
+        if (mv) syncMaterialPrice(mv.materialId, window.inv.moves.filter(x => x.id !== id));
+    }
 };
 
 function handleUser(user) {
@@ -446,6 +482,7 @@ function renderStock() {
         const st = INV.status(kg, m.safetyKg);
         const myDraws = draws.filter(d => d.materialId === m.id);
         const usingKg = INV.round2(myDraws.reduce((a, d) => a + d.kg, 0));
+        const pr = INV.priceStats(inv.moves.filter(mv => mv.materialId === m.id));
         const box = st === 'ok' ? 'border-slate-200 bg-white' : 'border-red-300 bg-red-50';
         const num = st === 'ok' ? 'text-slate-900' : 'text-red-600';
         const tag = st === 'negative' ? '<span class="text-[11px] bg-red-600 text-white px-1.5 py-0.5 rounded">負庫存</span>'
@@ -462,6 +499,7 @@ function renderStock() {
                     <div class="text-2xl font-bold ${num}">${INV.fmtKg(kg)} <span class="text-sm font-medium">kg</span></div>
                     <div class="text-xs text-slate-500">約 ${INV.bagsOf(kg, m.bagKg)} 包${Number(m.safetyKg) > 0 ? `・安全量 ${INV.fmtKg(m.safetyKg)} kg` : ''}</div>
                     ${myDraws.length ? `<div class="text-xs text-sky-700 mt-0.5">使用中 ${INV.fmtKg(usingKg)} kg（約 ${INV.bagsOf(usingKg, m.bagKg)} 包・${myDraws.length} 筆）</div>` : ''}
+                    ${pr.last != null ? `<div class="text-xs text-slate-500 mt-0.5">最近進價 ${INV.fmtKg(pr.last)} 元・平均 ${INV.fmtKg(pr.avg)} 元/kg</div>` : ''}
                 </div>
                 <div class="flex gap-1.5">
                     <button onclick="openMoveForm('${m.id}','in')" class="text-xs bg-emerald-600 text-white px-2.5 py-1.5 rounded-lg">進料</button>
@@ -496,6 +534,7 @@ function renderMoves() {
         const sign = mv.kg > 0 ? '+' : '';
         const extra = [
             mv.bags ? `${mv.bags} 包 × ${INV.fmtKg(mv.bagKg)} kg` : '',
+            mv.price ? `@${INV.fmtKg(mv.price)} 元/kg` : '',
             mv.type === 'adjust' ? `實盤 ${INV.fmtKg(mv.countedKg)} kg` : '',
             mv.type === 'out' && openIds.has(mv.id) ? '<span class="text-sky-700">使用中</span>' : '',
             ret ? `實際用量 ${INV.fmtKg(-mv.kg - ret.kg)} kg` : '',
@@ -564,6 +603,7 @@ function openMoveForm(materialId, type) {
             </div>
             <div id="f-qty-adjust" class="hidden">${lbl('實際盤點重量 kg')}<input type="number" inputmode="decimal" step="any" min="0" id="f-counted" oninput="updateMvPreview()" class="${inputCls}"></div>
             <div id="f-sup-row">${lbl('供應商（選填）')}<select id="f-sup" class="${inputCls}"><option value="">—</option>${sups.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></div>
+            <div id="f-price-row">${lbl('單價（元/kg，選填）')}<input type="number" inputmode="decimal" step="any" min="0" id="f-price" class="${inputCls}" placeholder="填了才會算進平均價"></div>
             <div>${lbl('備註（選填）')}<input id="f-note" class="${inputCls}" placeholder="例如：單號、用在哪個產品"></div>
             <div id="f-preview" class="text-sm rounded-xl bg-slate-50 border border-slate-200 px-3 py-2"></div>
             <button onclick="submitMove()" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-medium py-3 rounded-xl">儲存</button>
@@ -587,6 +627,7 @@ function setMvType(t) {
     $('f-qty-normal').classList.toggle('hidden', t === 'adjust' || (t === 'return' && $('f-usedup').checked));
     $('f-qty-adjust').classList.toggle('hidden', t !== 'adjust');
     $('f-sup-row').classList.toggle('hidden', t !== 'in');
+    $('f-price-row').classList.toggle('hidden', t !== 'in');
     updateMvPreview();
 }
 function setMvUnit(u) {
@@ -624,6 +665,8 @@ function submitMove() {
     const draw = inp.type === 'return' ? currentDraw() : null;
     if (inp.type === 'return' && !draw) { toast('請選擇要退回的領料'); return; }
     const sup = inp.type === 'in' ? inv.suppliers.find(s => s.id === $('f-sup').value) : null;
+    const priceRaw = inp.type === 'in' ? $('f-price').value.trim() : '';
+    if (priceRaw !== '' && !(Number(priceRaw) > 0)) { toast('單價要大於 0，或留空'); return; }
     const mv = {
         id: api.newId('moves'), type: inp.type, materialId: $('f-mat').value, date, kg: r.kg,
         note: $('f-note').value.trim()
@@ -633,6 +676,7 @@ function submitMove() {
     else if (inp.unit === 'bag') { mv.bags = Number(inp.bags); mv.bagKg = Number(inp.bagKg); }
     if (draw) { mv.drawId = draw.id; mv.drawDate = draw.date; mv.drawKg = draw.kg; }
     if (sup) { mv.supplierId = sup.id; mv.supplierName = sup.name; }
+    if (priceRaw !== '') mv.price = INV.round2(Number(priceRaw));
     api.addMove(mv);
     closeModal(); mvState = null;
     toast(draw ? `已退料，這筆實際用量 ${INV.fmtKg(draw.kg - mv.kg)} kg` : `已記錄 ${INV.TYPE_LABEL[mv.type]} ${mv.kg >= 0 ? '+' : ''}${INV.fmtKg(mv.kg)} kg`);
