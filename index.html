@@ -317,6 +317,7 @@
                     <select id="sop-product-select" onchange="onSopProductChange()" class="w-full bg-slate-50 border border-slate-300 text-slate-800 rounded-xl px-4 py-2.5 text-sm font-medium focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition">
                         <!-- 動態填入 -->
                     </select>
+                    <p id="sop-last-run" class="text-xs text-slate-500 mt-1.5"></p>
                 </div>
                 <div class="flex flex-wrap items-center gap-2.5">
                     <button onclick="saveSopData()" class="need-editor bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl font-medium text-sm shadow-sm transition flex items-center space-x-2">
@@ -588,6 +589,7 @@
                         <select id="log-product-select" onchange="updateLogStandardPreview()" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none">
                             <!-- 動態載入 -->
                         </select>
+                        <p id="log-last-run" class="text-xs text-slate-500 mt-1"></p>
                     </div>
                     <div class="sm:col-span-2">
                         <label class="block text-xs font-semibold text-slate-600 mb-1">使用原料（選填，原料庫存的品項）</label>
@@ -2175,6 +2177,7 @@
         function loadSopForSelectedProduct() {
             const prodId = document.getElementById('sop-product-select').value;
             const product = window.appData.products.find(x => x.id === prodId);
+            renderLastRunHint(product ? prodId : '', 'sop-last-run');
             if (!product) {
                 document.getElementById('sop-card-partno').textContent = '';
                 document.getElementById('sop-card-partname').textContent = '請先新增產品';
@@ -2322,8 +2325,22 @@
             showToast('已載入舊版本到畫面，確認無誤後請按「儲存成型條件」');
         }
 
+        // ===== 上次下模提示 =====
+        // 上模不登記，所以用這個產品最近一筆下模紀錄（日期、機台、備註）提醒上次的狀況；用 textContent 不必 esc()
+        function renderLastRunHint(prodId, hintId) {
+            const el = document.getElementById(hintId);
+            if (!el) return;
+            if (!prodId) { el.textContent = ''; return; }
+            const last = window.appData.logs
+                .filter(l => l.productId === prodId)
+                .sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || '').localeCompare(a.createdAt || ''))[0];
+            if (!last) { el.textContent = '上次下模：還沒有紀錄'; return; }
+            el.textContent = `上次下模：${last.date || '?'}・機台 ${last.machine || '?'}・備註：${last.reason || '無'}`;
+        }
+
         function updateLogStandardPreview() {
             const prodId = document.getElementById('log-product-select').value;
+            renderLastRunHint(prodId, 'log-last-run');
             const hours = parseFloat(document.getElementById('log-hours').value) || 0;
             const product = window.appData.products.find(x => x.id === prodId);
 
