@@ -118,7 +118,7 @@
     <section id="tab-settings" class="hidden space-y-5">
         <div class="bg-white rounded-xl border border-slate-200 p-4 need-editor">
             <h3 class="font-bold text-slate-800 mb-1">匯入舊紀錄</h3>
-            <p class="text-xs text-slate-500 mb-2">從備忘錄整段複製貼上，一行一天，例如「11/11 佳杬 慶隆 526548 尿素」。括號內容當備註；尿素、大保養會另外記成保養。同一天重複匯入會合併，不會重複。</p>
+            <p class="text-xs text-slate-500 mb-2">從備忘錄整段複製貼上，一行一天，例如「11/11 客戶A 客戶B 526548 尿素」。括號內容當備註；尿素、大保養會另外記成保養。同一天重複匯入會合併，不會重複。</p>
             <div class="flex gap-2 mb-2 items-center text-sm">
                 <span class="text-slate-600">第一行的年份</span>
                 <input type="number" id="imp-year" class="w-24 bg-slate-50 border border-slate-300 rounded-lg px-2 py-1">
@@ -180,7 +180,7 @@ const TRUCK = (() => {
         return { clients, notes, services };
     }
 
-    // 一行：「11/11 佳杬 慶隆 526548 尿素」
+    // 一行：「11/11 客戶A 客戶B 526548 尿素」
     function parseLine(line, year) {
         let s = clean(line).trim();
         const m = s.match(/^(\d{1,2})\s*\/\s*(\d{1,2})\s*(.*)$/);
