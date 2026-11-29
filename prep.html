@@ -114,7 +114,7 @@
             <h2 class="font-bold text-slate-800 mb-1">批次貼上客戶</h2>
             <p class="text-xs text-slate-500 mb-2">一行一個客戶：<b>客戶名稱 | 常叫的出貨編號</b>（出貨編號用「、」分開，可以不填）。用 <b>|</b> 或 Tab 隔開。<br>
             名單裡已經有的客戶 → 只更新常叫品項；沒有的 → 新增。<b>不會刪客戶，也不會動到已經建的備貨單。</b></p>
-            <textarea id="bulk-cust" rows="6" placeholder="翠筠 | XTF-001、XTF-002、XSA-012" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 font-mono text-sm"></textarea>
+            <textarea id="bulk-cust" rows="6" placeholder="客戶A | XTF-001、XTF-002、XSA-012" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 font-mono text-sm"></textarea>
             <div id="bulk-cust-preview" class="mt-2"></div>
             <button id="bulk-cust-btn" onclick="saveBulkCust()" disabled class="mt-2 w-full py-3 rounded-xl bg-blue-600 text-white font-medium disabled:opacity-40">匯入</button>
         </div>
