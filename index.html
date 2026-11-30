@@ -832,6 +832,7 @@
                             <input type="number" inputmode="decimal" id="quote-loss-rate" value="3" step="0.5" min="0" oninput="runQuoteCalc()" class="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm font-bold outline-none">
                         </div>
                     </div>
+                    <div id="quote-material-hint" class="text-[11px] text-slate-500 -mt-2"></div>
                     <div>
                         <label class="block text-xs font-semibold text-slate-600 mb-1">訂單數量（選填，算總額用）</label>
                         <input type="number" inputmode="numeric" id="quote-qty" value="50000" min="0" oninput="runQuoteCalc()" class="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm font-bold outline-none">
@@ -2663,9 +2664,33 @@
 
         // ==================== 報價試算：報價 − 原料 = 剩餘 ====================
         const money = (v, d = 0) => `NT$ ${v.toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d })}`;
+        // 依產品材質找原料庫存的進價（lastPrice／avgPrice 由 inventory.html 寫進 invMaterials）
+        // 先找品項全名相同的，找不到再比基底材質（如 PP），同材質優先用大紅或磚紅；有好幾筆時取最近進貨的那一筆
+        function findQuoteMaterial(p) {
+            const key = String(p.material || '').trim().toLowerCase();
+            if (!key) return null;
+            const priced = (window.appData.invMaterials || []).filter(m => Number(m.lastPrice) > 0);
+            const byName = priced.filter(m => invMaterialName(m).toLowerCase() === key);
+            const byBase = priced.filter(m => String(m.base || '').trim().toLowerCase() === key.split(/\s+/)[0]);
+            const red = byBase.filter(m => /大紅|磚紅/.test(m.color || ''));
+            const list = byName.length ? byName : (red.length ? red : byBase);
+            return list.sort((a, b) => (b.lastPriceDate || '').localeCompare(a.lastPriceDate || ''))[0] || null;
+        }
+        // 只在換產品或庫存進價變動時自動帶入，使用者手動改過的單價不會被蓋掉
+        let quotePriceKey = '';
         function runQuoteCalc() {
             const p = window.appData.products.find(x => x.id === document.getElementById('quote-product-select').value);
             if (!p) return;
+            const mat = findQuoteMaterial(p);
+            const priceKey = `${p.id}|${mat ? mat.id + '|' + mat.lastPrice : ''}`;
+            if (priceKey !== quotePriceKey) {
+                quotePriceKey = priceKey;
+                if (mat) document.getElementById('quote-material-price').value = Math.round(Number(mat.lastPrice) * 100) / 100;
+            }
+            const r2 = v => Math.round(Number(v) * 100) / 100;
+            document.getElementById('quote-material-hint').textContent = mat
+                ? `依庫存「${invMaterialName(mat)}」最近進價 ${r2(mat.lastPrice)} 元/kg${mat.lastPriceDate ? `（${mat.lastPriceDate}）` : ''}${Number(mat.avgPrice) > 0 ? `・平均 ${r2(mat.avgPrice)} 元/kg` : ''}`
+                : `庫存找不到「${p.material || '未填材質'}」的進價，請手動填原料單價`;
             const price = parseFloat(document.getElementById('quote-price').value) || 0;
             const matPrice = parseFloat(document.getElementById('quote-material-price').value) || 0;
             const loss = parseFloat(document.getElementById('quote-loss-rate').value) || 0;
