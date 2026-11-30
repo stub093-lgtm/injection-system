@@ -2682,14 +2682,17 @@
         // ==================== 報價試算：報價 − 原料 = 剩餘 ====================
         const money = (v, d = 0) => `NT$ ${v.toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d })}`;
         // 依產品材質找原料庫存的進價（lastPrice／avgPrice 由 inventory.html 寫進 invMaterials）
-        // 先找品項全名相同的，找不到再比基底材質（如 PP），同材質優先用大紅或磚紅；有好幾筆時取最近進貨的那一筆
+        // 先找品項全名相同的，找不到再比基底材質（如 PP）；有好幾筆時取最近進貨的那一筆
+        // 只有 PP 而且產品沒寫顏色（如「PP」「PP 高流動」）時，優先用大紅或磚紅
         function findQuoteMaterial(p) {
             const key = String(p.material || '').trim().toLowerCase();
             if (!key) return null;
+            const words = key.split(/\s+/);
             const priced = (window.appData.invMaterials || []).filter(m => Number(m.lastPrice) > 0);
             const byName = priced.filter(m => invMaterialName(m).toLowerCase() === key);
-            const byBase = priced.filter(m => String(m.base || '').trim().toLowerCase() === key.split(/\s+/)[0]);
-            const red = byBase.filter(m => /大紅|磚紅/.test(m.color || ''));
+            const byBase = priced.filter(m => String(m.base || '').trim().toLowerCase() === words[0]);
+            const noColor = words.slice(1).every(w => /流動$/.test(w));
+            const red = words[0] === 'pp' && noColor ? byBase.filter(m => /大紅|磚紅/.test(m.color || '')) : [];
             const list = byName.length ? byName : (red.length ? red : byBase);
             return list.sort((a, b) => (b.lastPriceDate || '').localeCompare(a.lastPriceDate || ''))[0] || null;
         }
