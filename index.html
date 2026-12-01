@@ -1372,6 +1372,19 @@
                 return snap.docs.map(d => ({ ...d.data(), id: d.id }));
             },
 
+            // 備份用：按下備份時一次讀其他四頁的集合（不常駐監聽，平常不多花讀取）。讀不到的集合記在 failed
+            async loadOtherPagesBackup() {
+                const cols = { prepOrders: '備貨訂單', prepCustomers: '客戶', prepMeta: '顏色', invMaterials: '原料', invSuppliers: '供應商', invMoves: '原料進出', truckLogs: '出車紀錄', costTimings: '工序計時' };
+                const names = Object.keys(cols);
+                const results = await Promise.allSettled(names.map(c => fs.getDocs(fs.collection(db, c))));
+                const out = {}, failed = [];
+                results.forEach((r, i) => {
+                    if (r.status === 'fulfilled') out[names[i]] = r.value.docs.map(d => ({ ...d.data(), id: d.id }));
+                    else failed.push(cols[names[i]]);
+                });
+                return { data: out, failed };
+            },
+
             // 產程紀錄
             addLog(log) { bg(fs.setDoc(fs.doc(db, 'logs', log.id), stripId(log))); },
             deleteLog(id) { bg(fs.deleteDoc(fs.doc(db, 'logs', id))); },
@@ -2743,9 +2756,14 @@
             document.getElementById('q-order-hours').textContent = `${fmtHours(r.hours)}（${(r.hours / daily).toFixed(1)} 天）`;
         }
 
-        function exportData() {
+        async function exportData() {
+            // 其他四頁的資料放在 otherPages；匯入備份只讀自己認得的欄位，不受影響
+            showToast('正在讀取全部資料…');
+            let other = { data: {}, failed: [] };
+            try { other = await window.api.loadOtherPagesBackup(); } catch (e) { other.failed.push('全部'); }
+            const backup = { ...window.appData, otherPages: other.data };
             // 用 Blob 網址下載：iPhone Safari 對 data: 網址的下載常常沒反應
-            const blob = new Blob([JSON.stringify(window.appData, null, 2)], { type: 'application/json' });
+            const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
             const dataStr = URL.createObjectURL(blob);
             setTimeout(() => URL.revokeObjectURL(dataStr), 10000);
             const downloadAnchor = document.createElement('a');
@@ -2755,7 +2773,7 @@
             document.body.appendChild(downloadAnchor);
             downloadAnchor.click();
             downloadAnchor.remove();
-            showToast('已匯出系統備份檔 (JSON)');
+            showToast(other.failed.length ? `已匯出備份，但這些資料讀不到：${other.failed.join('、')}` : '已匯出系統備份檔 (JSON)');
         }
 
         function importData(event) {
