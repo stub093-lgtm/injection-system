@@ -3191,9 +3191,10 @@
             return isNaN(d) ? '' : `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
         }
         // 每台機最後一次被記到的狀態（machineChecks 已依時間新→舊排序）
-        function patrolLatest() {
+        function patrolLatest(before) {
             const out = {};
             (window.appData.machineChecks || []).forEach(c => {
+                if (before && !(c.at < before)) return;   // 修改舊的一圈時，只看那一圈之前的紀錄
                 Object.entries(c.machines || {}).forEach(([mid, s]) => { if (!out[mid]) out[mid] = { ...s, at: c.at }; });
             });
             return out;
@@ -3226,6 +3227,18 @@
             const std = Number(p?.cycleTime), cyc = Number(s.cycle);
             if (!p || isUnfilled(p) || !(std > 0) || !(cyc > 0) || cyc < std * PATROL_SLOW) return '';
             return `比標準慢 ${Math.round((cyc - std) * 10) / 10} 秒`;
+        }
+        // 模數防呆：同一個產品，跟上次比少了（計數器歸零？）或多到照週期算不可能（多打一位數？）就回傳提醒文字
+        function patrolShotsWarn(code, prev, shots, p, cycle, atIso) {
+            if (shots === null || !prev || prev.shots == null || !p || prev.productId !== p.id) return '';
+            const fmt = n => Number(n).toLocaleString();
+            if (shots < prev.shots) return `${code}：這次 ${fmt(shots)} 比上次 ${fmt(prev.shots)} 還少，計數器有歸零嗎？`;
+            const sec = Number(cycle) > 0 ? Number(cycle) : (!isUnfilled(p) && Number(p.cycleTime) > 0 ? Number(p.cycleTime) : 0);
+            const hours = (new Date(atIso) - new Date(prev.at)) / 3600000;
+            if (!sec || !(hours > 0)) return '';
+            const max = Math.round(hours * 3600 / sec);
+            if (shots - prev.shots <= max * 1.3 + 30) return '';
+            return `${code}：上次 ${fmt(prev.shots)} → 這次 ${fmt(shots)}，多了 ${fmt(shots - prev.shots)} 模；隔 ${Math.round(hours * 10) / 10} 小時照週期算最多約 ${fmt(max)} 模`;
         }
 
         function renderPatrolBoard() {
@@ -3327,6 +3340,9 @@
             if (patrolEditId && !editing) { showToast('要修改的那一圈已經不在了'); cancelPatrolEdit(); return; }
             const products = window.appData.products || [];
             const machines = {};
+            const atIso = editing ? editing.at : new Date().toISOString();
+            const prevAll = patrolLatest(atIso);
+            const warns = [];
             for (const row of document.querySelectorAll('#patrol-rows .patrol-row')) {
                 const q = sel => row.querySelector(sel);
                 const m = patrolMachines().find(x => x.id === row.dataset.mid);
@@ -3342,6 +3358,8 @@
                 if (status === 'run' && !p) { showToast(`${m.code} 生產中請選產品`); return; }
                 const shots = shotsRaw === '' ? null : Number(shotsRaw);
                 if (shots !== null && !(Number.isInteger(shots) && shots >= 0)) { showToast(`${m.code} 的模數要填 0 以上的整數`); return; }
+                const warn = patrolShotsWarn(m.code, prevAll[m.id], shots, p, patrolNum(q('.pt-cycle').value), atIso);
+                if (warn) warns.push(warn);
                 machines[m.id] = patrolMachineState(p, {
                     code: m.code, status, reason, color: colorPickValue(q('.pt-color')), shots,
                     cycle: patrolNum(q('.pt-cycle').value), feed: patrolNum(q('.pt-feed').value), note: q('.pt-note').value.trim()
@@ -3349,8 +3367,9 @@
             }
             const n = Object.keys(machines).length;
             if (!n) { showToast('沒有機台填了模數或改了狀態，這圈沒有東西可存'); return; }
+            if (warns.length && !confirm(`模數跟上次差很多，可能打錯：\n\n${warns.join('\n\n')}\n\n確定要存嗎？（按取消可以回去改）`)) return;
             const chk = editing ? { ...editing, machines } : {
-                id: 'chk_' + Date.now(), kind: 'round', at: new Date().toISOString(),
+                id: 'chk_' + Date.now(), kind: 'round', at: atIso,
                 by: window.currentUser?.email || '', byName: window.currentUser?.name || '', machines
             };
             window.api.saveMachineCheck(chk);
