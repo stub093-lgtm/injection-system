@@ -620,7 +620,7 @@
                         <label class="block text-xs font-semibold text-slate-600 mb-1">接著上的產品（選填，會記到機台巡檢看板）</label>
                         <input type="search" id="log-next-search" oninput="onProductSearch('log-next-select')" placeholder="打品名幾個字搜尋" autocomplete="off" class="w-full mb-1.5 bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none">
                         <select id="log-next-select" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none"></select>
-                        <input type="text" id="log-next-color" list="patrol-colors" placeholder="顏色（選填）" autocomplete="off" class="w-full mt-1.5 bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none">
+                        <div id="log-next-color" class="mt-1.5"></div>
                     </div>
                     <div class="sm:col-span-2">
                         <label class="block text-xs font-semibold text-slate-600 mb-1">工單區間 / 下模異常備註 (選填)</label>
@@ -731,7 +731,6 @@
                     <p class="text-xs text-slate-500 mt-0.5">已自動帶上一次的值，沒變就不用動。有填模數、或改了狀態的機台才會存。</p>
                 </div>
                 <div id="patrol-rows" oninput="patrolDirty = true" onchange="patrolDirty = true" class="grid grid-cols-1 lg:grid-cols-3 gap-2"></div>
-                <datalist id="patrol-colors"></datalist>
                 <div class="flex gap-2 mt-3">
                     <button type="button" id="patrol-cancel-edit" onclick="cancelPatrolEdit()" class="hidden flex-1 bg-white border border-slate-300 text-slate-600 font-medium py-2.5 rounded-xl text-sm">取消修改</button>
                     <button type="button" onclick="savePatrolRound()" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-medium py-2.5 rounded-xl text-sm shadow-sm transition flex items-center justify-center gap-1.5">
@@ -2476,8 +2475,8 @@
             };
 
             window.api.addLog(newLog);
-            recordMoldChange(machine, document.getElementById('log-next-select').value, document.getElementById('log-next-color').value.trim());
-            document.getElementById('log-next-color').value = '';
+            recordMoldChange(machine, document.getElementById('log-next-select').value, colorPickValue(document.getElementById('log-next-color')));
+            document.getElementById('log-next-color').innerHTML = colorPickHtml('', LOG_COLOR_CLS);
             document.getElementById('log-next-select').value = '';
             clearProductSearch('log-next-select');
 
@@ -3199,6 +3198,28 @@
             });
             return out;
         }
+        // 顏色欄：iPhone Safari 的 datalist 不會跳出選單，所以用下拉（備貨顏色名單）＋「其他（自己輸入）」
+        const LOG_COLOR_CLS = 'w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none';
+        function colorPickHtml(value, cls) {
+            const list = window.appData.shipColors || [];
+            const other = !!value && !list.includes(value);
+            return `<select class="${cls}" onchange="this.nextElementSibling.classList.toggle('hidden', this.value !== '__other')">
+                    <option value="">（不填顏色）</option>${list.map(c => `<option value="${esc(c)}" ${c === value ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+                    <option value="__other" ${other ? 'selected' : ''}>其他（自填）</option>
+                </select><input type="text" autocomplete="off" placeholder="輸入顏色" value="${other ? esc(value) : ''}" class="${cls} mt-1 ${other ? '' : 'hidden'}">`;
+        }
+        function colorPickValue(box) {
+            const sel = box?.querySelector('select');
+            if (!sel) return '';
+            return sel.value === '__other' ? box.querySelector('input').value.trim() : sel.value;
+        }
+        // 下模表單的「接著上的顏色」：名單同步時保留目前的選擇；正在輸入時不重畫
+        function renderLogNextColor() {
+            const box = document.getElementById('log-next-color');
+            if (box.contains(document.activeElement)) return;
+            box.innerHTML = colorPickHtml(colorPickValue(box), LOG_COLOR_CLS);
+        }
+
         function patrolNum(v) { const n = parseFloat(v); return Number.isFinite(n) ? n : null; }
         function patrolSlowText(s) {
             const p = (window.appData.products || []).find(x => x.id === s.productId);
@@ -3237,7 +3258,6 @@
 
         function renderPatrolForm() {
             if (patrolDirty) return;
-            document.getElementById('patrol-colors').innerHTML = (window.appData.shipColors || []).map(c => `<option value="${esc(c)}"></option>`).join('');
             const editing = patrolEditId ? (window.appData.machineChecks || []).find(c => c.id === patrolEditId) : null;
             if (patrolEditId && !editing) patrolEditId = null;
             document.getElementById('patrol-form-title').textContent = editing ? `修改 ${patrolTime(editing.at)} 這一圈` : '記錄這一圈';
@@ -3273,7 +3293,7 @@
                     </div>
                     <div class="grid grid-cols-2 gap-1.5 mt-1.5">
                         <label class="text-[11px] text-blue-700 font-semibold">模數<input type="number" inputmode="numeric" min="0" class="pt-shots ${input} border-blue-300" value="${inc && s.shots != null ? esc(s.shots) : ''}" placeholder="${esc(shotsHint)}"></label>
-                        <label class="text-[11px] text-slate-500">顏色<input type="text" list="patrol-colors" autocomplete="off" class="pt-color ${input}" value="${esc(s.color || '')}"></label>
+                        <div class="pt-color text-[11px] text-slate-500">顏色${colorPickHtml(s.color || '', input)}</div>
                         <label class="text-[11px] text-slate-500">全程秒數<input type="number" inputmode="decimal" step="0.1" min="0" class="pt-cycle ${input}" value="${s.cycle != null ? esc(s.cycle) : ''}" placeholder="${esc(cycleHint)}"></label>
                         <label class="text-[11px] text-slate-500">入料秒數<input type="number" inputmode="decimal" step="0.1" min="0" class="pt-feed ${input}" value="${s.feed != null ? esc(s.feed) : ''}"></label>
                     </div>
@@ -3323,7 +3343,7 @@
                 const shots = shotsRaw === '' ? null : Number(shotsRaw);
                 if (shots !== null && !(Number.isInteger(shots) && shots >= 0)) { showToast(`${m.code} 的模數要填 0 以上的整數`); return; }
                 machines[m.id] = patrolMachineState(p, {
-                    code: m.code, status, reason, color: q('.pt-color').value.trim(), shots,
+                    code: m.code, status, reason, color: colorPickValue(q('.pt-color')), shots,
                     cycle: patrolNum(q('.pt-cycle').value), feed: patrolNum(q('.pt-feed').value), note: q('.pt-note').value.trim()
                 });
             }
@@ -3394,6 +3414,7 @@
 
         function renderPatrol() {
             renderPatrolBoard();
+            renderLogNextColor();
             renderPatrolForm();
             renderPatrolHistory();
         }
