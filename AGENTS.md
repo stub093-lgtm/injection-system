@@ -31,7 +31,7 @@
 | 雲端層 | `<script type="module">` | 登入、Firestore、`window.api` |
 | 畫面邏輯 | 雲端層 `</script>` 後的下一個 `<script>` | render、事件處理 |
 
-`index.html` 畫面邏輯的區段錨點：`共用工具`、`產品分類`、`合併重複產品`、`批次貼上產品`、`SOP 修改紀錄`、`生產試算`、`報價試算`、`登入畫面`、`人員權限`、`機台清單`。HTML 的錨點是 `模組一`～`模組六`。
+`index.html` 畫面邏輯的區段錨點：`共用工具`、`產品分類`、`合併重複產品`、`批次貼上產品`、`SOP 修改紀錄`、`生產試算`、`報價試算`、`登入畫面`、`人員權限`、`機台清單`、`機台巡檢`。HTML 的錨點是 `模組一`～`模組六`（巡檢分頁是 `模組三之二`）。
 
 ## 3. 專案概述
 
@@ -39,7 +39,7 @@
 
 | 檔案 | 功能 | 資料變數 | 擁有的 Firestore 集合 |
 |---|---|---|---|
-| `index.html` | MES：產品、成型條件（SOP）、下模紀錄、試算、報價、成員 | `window.appData` | `products`、`sops`（含 `history`）、`logs`、`meta/machines`、`members`、`accessRequests` |
+| `index.html` | MES：產品、成型條件（SOP）、下模紀錄、機台巡檢、試算、報價、成員 | `window.appData` | `products`、`sops`（含 `history`）、`logs`、`machineChecks`（只載近 60 天）、`meta/machines`、`members`、`accessRequests` |
 | `prep.html` | 備貨：訂單、客戶、顏色 | `window.prep` | `prepOrders`、`prepCustomers`、`prepMeta/colors` |
 | `inventory.html` | 原料庫存 | `window.inv` | `invMaterials`、`invSuppliers`、`invMoves` |
 | `delivery.html` | 出車紀錄 | `window.tk` | `truckLogs` |
@@ -70,7 +70,7 @@
 | C | 佔位產品：`cycleTime === 999` | `prep.html` 的 `PLACEHOLDER_MOLD`、`index.html` 的 `isUnfilled()` | 判斷一律用 `isUnfilled(p)`，不要直接寫 `=== 999`。999 不可拿去計算 |
 | D | `prepMeta/colors` 顏色名單 | `prep.html` 寫、`index.html` 讀成 `appData.shipColors`、`inventory.html` 讀成 `inv.colors`（原料顏色下拉） | 改結構三頁一起改 |
 | E | `prepOrders` 的 `lines.{lineId}.productId`／`.name` | `prep.html`；`index.html` 的 `mergeProducts` 會改寫它 | 改訂單品項結構時，`mergeProducts` 一定要跟著改 |
-| F | `members/{email小寫}.role`（`admin`／`editor`／`operator`） | 五頁 | 用 `body[data-role]`＋`.need-admin`／`.need-editor` 隱藏，JS 用 `canEdit()`／`isAdmin()`。真正的權限在 Firestore 規則（不在此 repo），**新增集合要提醒使用者去加規則** |
+| F | `members/{email小寫}.role`（`admin`／`editor`／`operator`） | 五頁 | 用 `body[data-role]`＋`.need-admin`／`.need-editor` 隱藏，JS 用 `canEdit()`／`isAdmin()`。真正的權限在 Firestore 規則（以 Firebase 後台為準，repo 的 `firestore.rules` 是備份），**新增集合要提醒使用者去加規則，並同步更新 `firestore.rules`** |
 | G | `index.html` 雲端層直接碰這些 DOM id：`printable-sop-card`、`user-chip`、`sync-status-indicator`、`migration-banner`、`migration-summary`、`offline-banner`、`log-date`、`auth-*` | `index.html` | 這些 id 不可改名、不可刪 |
 | H | `DEFAULT_SOP` 定義在畫面邏輯，雲端層的 `saveProductsBatch` 也會用 | `index.html` | 不可搬進函式內或改名 |
 | I | `logs` 內的 `productCode`、`productName`、`cycleTime`、`cavities` 是當時的快照 | `index.html` | **故意重複存**，用來保住歷史達成率，不要「正規化」掉 |
