@@ -1,0 +1,136 @@
+// Firestore 規則備份（2026-12-03 從 Firebase 後台複製）。
+// 真正生效的是 Firebase 後台那一份；在後台改了規則，請把這份也一起更新。
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+      // ===== 備貨（prep.html）=====
+    function prepIsMember() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/members/$(request.auth.token.email.lower()));
+    }
+    match /prepOrders/{id}    { allow read, write: if prepIsMember(); }
+    match /prepCustomers/{id} { allow read, write: if prepIsMember(); }
+    match /prepMeta/{id}      { allow read, write: if prepIsMember(); }
+
+    function verified() {
+      return request.auth != null
+        && request.auth.token.email != null
+        && request.auth.token.email_verified == true;
+    }
+    function myEmail() {
+      return request.auth.token.email.lower();
+    }
+    function memberDoc() {
+      return /databases/$(database)/documents/members/$(myEmail());
+    }
+    function isMember() {
+      return verified() && exists(memberDoc());
+    }
+    function role() {
+      return get(memberDoc()).data.role;
+    }
+    function isAdmin()  { return isMember() && role() == 'admin'; }
+    function isEditor() { return isMember() && role() in ['admin', 'editor']; }
+
+    match /members/{email} {
+      allow read: if verified() && (email == myEmail() || isAdmin());
+      allow write: if isAdmin();
+    }
+    match /accessRequests/{email} {
+      // 新增：只能有姓名和申請時間兩個欄位，而且限制長度，避免被灌垃圾資料
+      allow create, update: if verified() && email == myEmail()
+        && request.resource.data.keys().hasOnly(['name', 'requestedAt'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() <= 50
+        && request.resource.data.requestedAt is string
+        && request.resource.data.requestedAt.size() <= 40;
+      allow read: if verified() && (email == myEmail() || isAdmin());
+      allow delete: if isAdmin();
+    }
+    match /products/{id} {
+      allow read: if isMember();
+      allow write: if isEditor();
+    }
+    match /sops/{id} {
+      allow read: if isMember();
+      allow write: if isEditor();
+      match /history/{h} {
+        allow read: if isMember();
+        allow create: if isEditor();
+      }
+    }
+    match /logs/{id} {
+      allow read: if isMember();
+      allow create: if isEditor() || (isMember() && request.resource.data.createdBy == myEmail());
+      allow update, delete: if isEditor();
+    }
+    match /meta/{id} {
+      allow read: if isMember();
+      allow write: if isAdmin();
+    }
+    match /factory_system/{doc} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // ===== 原料庫存 (inventory.html) =====
+    match /invMaterials/{id} {
+      allow read: if isMember();
+      allow write: if isEditor();
+    }
+    match /invSuppliers/{id} {
+      allow read: if isMember();
+      allow write: if isEditor();
+    }
+    match /invMoves/{id} {
+      allow read: if isMember();
+      // 新增：進料必須是正數、領料必須是負數，防止打錯正負號讓庫存算錯
+      // 退料：0 代表全部用完，其他必須是正數
+      allow create: if isMember()
+        && request.resource.data.createdBy == myEmail()
+        && request.resource.data.type in ['in', 'out', 'return', 'adjust']
+        && request.resource.data.kg is number
+        && (request.resource.data.type != 'in'  || request.resource.data.kg > 0)
+        && (request.resource.data.type != 'out' || request.resource.data.kg < 0)
+        && (request.resource.data.type != 'return' || request.resource.data.kg >= 0)
+        && (request.resource.data.type != 'adjust' || isEditor());
+      allow update, delete: if isAdmin();
+    }
+        // ===== 出車紀錄 (delivery.html) =====
+    match /truckLogs/{id} {
+      allow read: if isMember();
+      allow write: if isEditor();
+    }
+
+    // ===== 工序計時 (cost.html) =====
+    match /costTimings/{id} {
+      allow read: if isMember();
+      // 成員都能新增自己的測量；時間和件數必須大於 0
+      allow create: if isMember()
+        && request.resource.data.createdBy == myEmail()
+        && request.resource.data.process in ['trim', 'deburr', 'label', 'bag', 'box']
+        && request.resource.data.minutes is number
+        && request.resource.data.minutes > 0
+        && request.resource.data.count is number
+        && request.resource.data.count > 0;
+      allow update, delete: if isAdmin();
+    }
+
+    // ===== 機台巡檢 (index.html) =====
+    match /machineChecks/{id} {
+      allow read: if isMember();
+      // 巡機一圈：管理者、技術員；下模時自動記的換模：作業員也可以（記錄人必須是自己）
+      allow create: if isMember()
+        && request.resource.data.by == myEmail()
+        && (isEditor() || request.resource.data.kind == 'change');
+      // 修改：記錄的人本人或管理者，而且不能改記錄人
+      allow update: if isEditor()
+        && request.resource.data.by == resource.data.by
+        && (isAdmin() || resource.data.by == myEmail());
+      allow delete: if isAdmin();
+    }
+
+  }
+}
