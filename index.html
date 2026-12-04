@@ -2783,19 +2783,38 @@
             const list = byName.length ? byName : (red.length ? red : byBase);
             return list.sort((a, b) => (b.lastPriceDate || '').localeCompare(a.lastPriceDate || ''))[0] || null;
         }
+        // 多色產品（顏色 ≥ 2，顏色在備貨頁設定）：各顏色最近進價相加 ÷ 有單價的顏色數，沒單價的顏色略過
+        // 顏色對原料用「基底材質＋顏色名稱」，同色有好幾筆時取最近進貨的；一色都沒單價就回傳 null，退回單一原料的算法
+        function findQuoteColorPrice(p) {
+            const colors = p.colors || [];
+            if (colors.length < 2) return null;
+            const base = String(p.material || '').trim().toLowerCase().split(/\s+/)[0].replace(/[^a-z]/g, '') || 'pp';
+            const priced = (window.appData.invMaterials || []).filter(m => Number(m.lastPrice) > 0 && String(m.base || '').trim().toLowerCase() === base);
+            const found = [], missing = [];
+            colors.forEach(c => {
+                const m = priced.filter(x => x.color === c).sort((a, b) => (b.lastPriceDate || '').localeCompare(a.lastPriceDate || ''))[0];
+                if (m) found.push({ color: c, price: Number(m.lastPrice) }); else missing.push(c);
+            });
+            if (!found.length) return null;
+            return { price: Math.round(found.reduce((s, x) => s + x.price, 0) / found.length * 100) / 100, found, missing };
+        }
         // 只在換產品或庫存進價變動時自動帶入，使用者手動改過的單價不會被蓋掉
         let quotePriceKey = '';
         function runQuoteCalc() {
             const p = window.appData.products.find(x => x.id === document.getElementById('quote-product-select').value);
             if (!p) return;
-            const mat = findQuoteMaterial(p);
-            const priceKey = `${p.id}|${mat ? mat.id + '|' + mat.lastPrice : ''}`;
+            const multi = findQuoteColorPrice(p);
+            const mat = multi ? null : findQuoteMaterial(p);
+            const priceKey = `${p.id}|${multi ? 'c|' + multi.price : mat ? mat.id + '|' + mat.lastPrice : ''}`;
             if (priceKey !== quotePriceKey) {
                 quotePriceKey = priceKey;
-                if (mat) document.getElementById('quote-material-price').value = Math.round(Number(mat.lastPrice) * 100) / 100;
+                if (multi) document.getElementById('quote-material-price').value = multi.price;
+                else if (mat) document.getElementById('quote-material-price').value = Math.round(Number(mat.lastPrice) * 100) / 100;
             }
             const r2 = v => Math.round(Number(v) * 100) / 100;
-            document.getElementById('quote-material-hint').textContent = mat
+            document.getElementById('quote-material-hint').textContent = multi
+                ? `${multi.found.length} 色平均 ${multi.price} 元/kg（${multi.found.map(x => `${x.color} ${r2(x.price)}`).join('、')}）${multi.missing.length ? `・沒單價略過：${multi.missing.join('、')}` : ''}`
+                : mat
                 ? `依庫存「${invMaterialName(mat)}」最近進價 ${r2(mat.lastPrice)} 元/kg${mat.lastPriceDate ? `（${mat.lastPriceDate}）` : ''}${Number(mat.avgPrice) > 0 ? `・平均 ${r2(mat.avgPrice)} 元/kg` : ''}`
                 : `庫存找不到「${p.material || '未填材質'}」的進價，請手動填原料單價`;
             const price = parseFloat(document.getElementById('quote-price').value) || 0;
