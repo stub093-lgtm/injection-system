@@ -84,11 +84,12 @@
     <!-- ===== 庫存 ===== -->
     <section id="tab-stock">
         <div id="reorder-banner" class="hidden mb-3 bg-red-50 border border-red-200 text-red-700 rounded-xl px-4 py-3 text-sm"></div>
+        <div class="seg grid grid-cols-2 gap-1 bg-slate-200 p-1 rounded-xl mb-3" id="stock-view-seg">
+            <button type="button" data-v="summary" onclick="setStockView('summary')" class="py-2 rounded-lg text-sm font-medium">概要（棧板）</button>
+            <button type="button" data-v="detail" onclick="setStockView('detail')" class="py-2 rounded-lg text-sm font-medium">詳細</button>
+        </div>
         <div class="flex gap-2 mb-3">
-            <input id="stock-search" oninput="renderStock()" placeholder="搜尋 基材／顏色／備註" class="flex-1 bg-white border border-slate-300 rounded-xl px-3 py-2 outline-none focus:ring-2 focus:ring-blue-500">
-            <select id="stock-flow" onchange="renderStock()" class="bg-white border border-slate-300 rounded-xl px-2 py-2">
-                <option value="">全部流動</option><option value="高">高流動</option><option value="低">低流動</option>
-            </select>
+            <input id="stock-search" oninput="renderStock()" placeholder="搜尋 顏色／備註" class="min-w-0 flex-1 bg-white border border-slate-300 rounded-xl px-3 py-2 outline-none focus:ring-2 focus:ring-blue-500">
         </div>
         <label class="flex items-center gap-2 text-sm text-slate-600 mb-3">
             <input type="checkbox" id="stock-low-only" onchange="renderStock()" class="w-4 h-4"> 只看低於安全庫存
@@ -116,7 +117,7 @@
                 <h2 class="font-bold text-slate-800">原料品項</h2>
                 <button onclick="openMaterialForm()" class="bg-slate-900 text-white text-sm px-3 py-1.5 rounded-lg"><i class="fa-solid fa-plus mr-1"></i>新增原料</button>
             </div>
-            <p class="text-xs text-slate-500 mb-2">品項 = 基材＋顏色＋高／低流動。MI 值或牌號寫在備註；同一個流動等級真的有不能互換的料，再拆成兩個品項。</p>
+            <p class="text-xs text-slate-500 mb-2">品項 = 基材＋顏色（PP 只顯示顏色）。MI 值或牌號寫在備註。</p>
             <div id="material-admin-list" class="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100"></div>
         </div>
         <div>
@@ -151,9 +152,47 @@ const INV = (() => {
     };
     const TYPE_LABEL = { in: '進料', out: '領料', return: '退料', adjust: '盤點調整' };
 
+    // 名稱：PP 只寫顏色（例「咖啡」）；其他基材寫「基材 顏色」（例「PE 白」）。高低流動不再顯示（舊資料的 flow 欄位保留不用）
     function materialName(m) {
         if (!m) return '（已刪除的原料）';
-        return [m.base, m.color, m.flow ? m.flow + '流動' : ''].filter(Boolean).join(' ');
+        const base = String(m.base || '').trim();
+        const color = String(m.color || '').trim();
+        if (!base || base.toUpperCase() === 'PP') return color || base || '（未命名）';
+        return [base, color].filter(Boolean).join(' ');
+    }
+
+    // 棧板：1 板 = 50 包 × 25 kg = 1250 kg，取到小數第一位
+    const PALLET_KG = 1250;
+    function palletsOf(kg) { return Math.round((Number(kg) || 0) / PALLET_KG * 10) / 10; }
+
+    // 進出頻率：最近 days 天內 進料／領料／退料 的筆數（盤點不算）。today 為 'YYYY-MM-DD'（本地日期）
+    function activityCount(moves, today, days) {
+        const [y, mo, d] = String(today).split('-').map(Number);
+        const from = new Date(y, mo - 1, d - (days || 30));
+        const fromStr = `${from.getFullYear()}-${String(from.getMonth() + 1).padStart(2, '0')}-${String(from.getDate()).padStart(2, '0')}`;
+        const c = {};
+        for (const mv of moves) {
+            if (mv.type === 'adjust' || !mv.date || mv.date < fromStr) continue;
+            c[mv.materialId] = (c[mv.materialId] || 0) + 1;
+        }
+        return c;
+    }
+
+    // 概要面：同名稱的品項合併成一張。回傳 [{ name, kg, alert, ids, freq }]
+    // 排序：freq（各品項進出筆數加總）多的在前，一樣多照名稱
+    function groupByName(materials, stock, freq) {
+        const g = new Map();
+        for (const m of materials) {
+            const name = materialName(m);
+            const kg = Number(stock[m.id]) || 0;
+            const cur = g.get(name) || { name, kg: 0, alert: false, ids: [], freq: 0 };
+            cur.kg = round2(cur.kg + kg);
+            cur.freq += (freq && freq[m.id]) || 0;
+            if (status(kg, m.safetyKg) !== 'ok') cur.alert = true;
+            cur.ids.push(m.id);
+            g.set(name, cur);
+        }
+        return [...g.values()].sort((a, b) => b.freq - a.freq || a.name.localeCompare(b.name, 'zh-Hant'));
     }
 
     // 每筆異動的 kg 是「帶正負號的變化量」：進料 +、領料 −、盤點調整 = 實盤 − 帳面
@@ -225,7 +264,7 @@ const INV = (() => {
         return { last, avg: avg == null ? null : round2(avg), lastDate };
     }
 
-    return { round2, fmtKg, TYPE_LABEL, materialName, stockByMaterial, openDraws, bagsOf, status, computeDelta, priceStats };
+    return { round2, fmtKg, TYPE_LABEL, materialName, palletsOf, PALLET_KG, groupByName, activityCount, stockByMaterial, openDraws, bagsOf, status, computeDelta, priceStats };
 })();
 if (typeof module !== 'undefined') module.exports = INV;
 </script>
@@ -443,6 +482,15 @@ function materialsSorted(includeInactive) {
         .sort((a, b) => INV.materialName(a).localeCompare(INV.materialName(b), 'zh-Hant'));
 }
 function findMaterial(id) { return inv.materials.find(m => m.id === id); }
+// 顯示用名稱：拿掉流動後如果有兩筆使用中的品項同名（例：兩筆「咖啡」），暫時補上舊的流動標註分辨，合併（盤點轉帳＋停用）後就不會出現
+function matName(m) {
+    const n = INV.materialName(m);
+    if (!m || !m.flow || m.active === false) return n;
+    const dup = inv.materials.some(x => x.id !== m.id && x.active !== false && INV.materialName(x) === n);
+    return dup ? `${n}（原${m.flow}流動）` : n;
+}
+// 安全量：畫面用棧板輸入／顯示，存檔仍是 kg（safetyKg）
+const safetyText = (kg) => `安全量 ${INV.round2(kg / INV.PALLET_KG)} 板`;
 function stockMap() { return INV.stockByMaterial(inv.moves); }
 
 function renderAll() {
@@ -451,31 +499,65 @@ function renderAll() {
 window.renderAll = renderAll;
 
 // ---------- 庫存 ----------
+// 概要／詳細：一鍵整頁切換，每支手機記住上次看哪一面（預設概要）
+let stockView = (() => { try { return localStorage.getItem('inv.stockView') === 'detail' ? 'detail' : 'summary'; } catch (e) { return 'summary'; } })();
+function setStockView(v) {
+    stockView = v;
+    try { localStorage.setItem('inv.stockView', v); } catch (e) { }
+    document.querySelectorAll('#stock-view-seg button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+    renderStock();
+    window.scrollTo(0, 0);
+}
+// 進出頻率只在打開頁面、資料第一次載入時算一次，看的時候位置不會跳（重新整理才重排）
+let stockFreq = null;
+function getStockFreq() {
+    if (!stockFreq && inv.moves.length) stockFreq = INV.activityCount(inv.moves, todayLocal(), 30);
+    return stockFreq || {};
+}
 function renderStock() {
+    document.querySelectorAll('#stock-view-seg button').forEach(b => b.classList.toggle('on', b.dataset.v === stockView));
     const s = stockMap();
     const draws = INV.openDraws(inv.moves);
     const q = $('stock-search').value.trim().toLowerCase();
-    const flow = $('stock-flow').value;
     const lowOnly = $('stock-low-only').checked;
     const all = materialsSorted(false);
 
     const alerts = all.filter(m => INV.status(s[m.id] || 0, m.safetyKg) !== 'ok');
     const banner = $('reorder-banner');
     banner.classList.toggle('hidden', alerts.length === 0);
-    banner.innerHTML = alerts.length ? `<i class="fa-solid fa-triangle-exclamation mr-1"></i><b>${alerts.length} 項需要叫貨：</b>${alerts.map(m => esc(INV.materialName(m))).join('、')}` : '';
+    banner.innerHTML = alerts.length ? `<i class="fa-solid fa-triangle-exclamation mr-1"></i><b>${alerts.length} 項需要叫貨：</b>${alerts.map(m => esc(matName(m))).join('、')}` : '';
 
+    const freq = getStockFreq();
     const list = all.filter(m => {
-        if (flow && m.flow !== flow) return false;
         if (lowOnly && INV.status(s[m.id] || 0, m.safetyKg) === 'ok') return false;
         if (q && !`${INV.materialName(m)} ${m.note || ''}`.toLowerCase().includes(q)) return false;
         return true;
-    });
+    }).sort((a, b) => (freq[b.id] || 0) - (freq[a.id] || 0) || INV.materialName(a).localeCompare(INV.materialName(b), 'zh-Hant'));
 
     if (!inv.materials.length) {
         $('stock-list').innerHTML = `<div class="col-span-full text-center text-slate-500 text-sm py-10">還沒有原料品項。${canEdit() ? '請先到「設定」新增原料。' : '請管理者或技術員到「設定」新增原料。'}</div>`;
         return;
     }
     if (!list.length) { $('stock-list').innerHTML = `<div class="col-span-full text-center text-slate-500 text-sm py-10">沒有符合的原料</div>`; return; }
+
+    if (stockView === 'summary') {
+        // 概要面：一個名稱一張，大字棧板數；任何一筆低於安全量整張變紅
+        $('stock-list').className = 'grid gap-3 grid-cols-2 sm:grid-cols-3 lg:grid-cols-4';
+        $('stock-list').innerHTML = INV.groupByName(list, s, freq).map(g => {
+            const p = INV.palletsOf(g.kg);
+            const neg = g.kg < 0;
+            const box = g.alert ? 'border-red-300 bg-red-50' : 'border-slate-200 bg-white';
+            const num = g.alert ? 'text-red-600' : 'text-slate-900';
+            const sub = neg ? '負庫存' : (Math.abs(g.kg) < INV.PALLET_KG ? `約 ${INV.bagsOf(g.kg, 25)} 包` : '');
+            return `<button onclick="setStockView('detail')" class="text-left rounded-xl border ${box} p-4">
+                <div class="font-bold text-slate-700 text-lg leading-tight">${esc(g.name)}</div>
+                <div class="mt-2 ${num}"><span class="text-4xl font-extrabold">${p.toLocaleString('zh-TW', { maximumFractionDigits: 1, minimumFractionDigits: 1 })}</span> <span class="text-sm font-medium">棧板</span></div>
+                <div class="text-xs ${g.alert ? 'text-red-600' : 'text-slate-500'} mt-1 h-4">${sub}${g.alert && !neg ? (sub ? '・' : '') + '低於安全量' : ''}</div>
+            </button>`;
+        }).join('');
+        return;
+    }
+    $('stock-list').className = 'grid gap-3 sm:grid-cols-2 lg:grid-cols-3';
 
     $('stock-list').innerHTML = list.map(m => {
         const kg = s[m.id] || 0;
@@ -490,14 +572,14 @@ function renderStock() {
         return `<div class="rounded-xl border ${box} p-4">
             <div class="flex items-start justify-between gap-2">
                 <div>
-                    <div class="font-bold text-slate-800">${esc(INV.materialName(m))}</div>
+                    <div class="font-bold text-slate-800">${esc(matName(m))}</div>
                     ${m.note ? `<div class="text-xs text-slate-500 mt-0.5">${esc(m.note)}</div>` : ''}
                 </div>${tag}
             </div>
             <div class="mt-3 flex items-end justify-between">
                 <div>
                     <div class="text-2xl font-bold ${num}">${INV.fmtKg(kg)} <span class="text-sm font-medium">kg</span></div>
-                    <div class="text-xs text-slate-500">約 ${INV.bagsOf(kg, m.bagKg)} 包${Number(m.safetyKg) > 0 ? `・安全量 ${INV.fmtKg(m.safetyKg)} kg` : ''}</div>
+                    <div class="text-xs text-slate-500">約 ${INV.bagsOf(kg, m.bagKg)} 包${Number(m.safetyKg) > 0 ? `・${safetyText(m.safetyKg)}` : ''}</div>
                     ${myDraws.length ? `<div class="text-xs text-sky-700 mt-0.5">使用中 ${INV.fmtKg(usingKg)} kg（約 ${INV.bagsOf(usingKg, m.bagKg)} 包・${myDraws.length} 筆）</div>` : ''}
                     ${pr.last != null ? `<div class="text-xs text-slate-500 mt-0.5">最近進價 ${INV.fmtKg(pr.last)} 元・平均 ${INV.fmtKg(pr.avg)} 元/kg</div>` : ''}
                 </div>
@@ -514,7 +596,7 @@ function renderStock() {
 // ---------- 紀錄 ----------
 function renderMoveFilters() {
     const sel = $('mv-material'); const cur = sel.value;
-    sel.innerHTML = `<option value="">全部原料</option>` + materialsSorted(true).map(m => `<option value="${m.id}">${esc(INV.materialName(m))}${m.active === false ? '（停用）' : ''}</option>`).join('');
+    sel.innerHTML = `<option value="">全部原料</option>` + materialsSorted(true).map(m => `<option value="${m.id}">${esc(matName(m))}${m.active === false ? '（停用）' : ''}</option>`).join('');
     sel.value = cur;
 }
 function renderMoves() {
@@ -545,7 +627,7 @@ function renderMoves() {
         return `<div class="px-4 py-3 flex items-start justify-between gap-3">
             <div class="min-w-0">
                 <div class="text-sm"><span class="text-[11px] px-1.5 py-0.5 rounded ${color[mv.type] || ''}">${INV.TYPE_LABEL[mv.type] || mv.type}</span>
-                    <span class="font-medium text-slate-800 ml-1">${esc(INV.materialName(m))}</span></div>
+                    <span class="font-medium text-slate-800 ml-1">${esc(matName(m))}</span></div>
                 <div class="text-xs text-slate-500 mt-1">${esc(mv.date)}・${esc(mv.createdByName || mv.createdBy)}${extra ? '・' + extra : ''}</div>
             </div>
             <div class="text-right shrink-0">
@@ -584,7 +666,7 @@ function openMoveForm(materialId, type) {
             ${canEdit() ? `<button type="button" data-v="adjust" onclick="setMvType('adjust')" class="py-2 rounded-lg text-sm">盤點</button>` : ''}
         </div>
         <div class="space-y-3">
-            <div>${lbl('原料')}<select id="f-mat" onchange="syncBagKg();renderDrawSelect();updateMvPreview()" class="${inputCls}">${mats.map(m => `<option value="${m.id}">${esc(INV.materialName(m))}${m.note ? '（' + esc(m.note) + '）' : ''}</option>`).join('')}</select></div>
+            <div>${lbl('原料')}<select id="f-mat" onchange="syncBagKg();renderDrawSelect();updateMvPreview()" class="${inputCls}">${mats.map(m => `<option value="${m.id}">${esc(matName(m))}${m.note ? '（' + esc(m.note) + '）' : ''}</option>`).join('')}</select></div>
             <div>${lbl('日期')}<input type="date" id="f-date" value="${todayLocal()}" class="${inputCls}"></div>
             <div id="f-draw-row" class="hidden space-y-2">
                 <div>${lbl('退回哪一筆領料')}<select id="f-draw" onchange="updateMvPreview()" class="${inputCls}"></select></div>
@@ -687,10 +769,11 @@ function renderSettings() {
     if (!canEdit()) return;
     const usage = {}; inv.moves.forEach(mv => usage[mv.materialId] = (usage[mv.materialId] || 0) + 1);
     const mats = materialsSorted(true);
+    const nameCount = {}; mats.filter(m => m.active !== false).forEach(m => { const n = INV.materialName(m); nameCount[n] = (nameCount[n] || 0) + 1; });
     $('material-admin-list').innerHTML = mats.length ? mats.map(m => `
         <div class="px-4 py-3 flex items-center justify-between gap-2 ${m.active === false ? 'opacity-50' : ''}">
-            <div class="min-w-0"><div class="font-medium text-slate-800">${esc(INV.materialName(m))}${m.active === false ? '（停用）' : ''}</div>
-            <div class="text-xs text-slate-500">${[m.note, `每包 ${INV.fmtKg(m.bagKg || 25)} kg`, Number(m.safetyKg) > 0 ? `安全量 ${INV.fmtKg(m.safetyKg)} kg` : '未設安全量', `${usage[m.id] || 0} 筆紀錄`].filter(Boolean).map(esc).join('・')}</div></div>
+            <div class="min-w-0"><div class="font-medium text-slate-800">${esc(matName(m))}${m.active === false ? '（停用）' : ''}${m.active !== false && nameCount[INV.materialName(m)] > 1 ? ' <span class="text-[11px] bg-red-100 text-red-700 px-1.5 py-0.5 rounded">名稱重複</span>' : ''}</div>
+            <div class="text-xs text-slate-500">${[m.note, `每包 ${INV.fmtKg(m.bagKg || 25)} kg`, Number(m.safetyKg) > 0 ? safetyText(m.safetyKg) : '未設安全量', `${usage[m.id] || 0} 筆紀錄`].filter(Boolean).map(esc).join('・')}</div></div>
             <button onclick="openMaterialForm('${m.id}')" class="text-sm text-blue-600 shrink-0">編輯</button>
         </div>`).join('') : '<div class="text-center text-slate-500 text-sm py-6">尚無原料</div>';
 
@@ -704,7 +787,7 @@ function renderSettings() {
 }
 
 function openMaterialForm(id) {
-    const m = id ? findMaterial(id) : { base: 'PP', color: '', flow: '高', note: '', bagKg: 25, safetyKg: '', active: true };
+    const m = id ? findMaterial(id) : { base: 'PP', color: '', note: '', bagKg: 25, safetyKg: '', active: true };
     const used = id ? inv.moves.some(mv => mv.materialId === id) : false;
     const bases = [...new Set(inv.materials.map(x => x.base).filter(Boolean))];
     openModal(`
@@ -714,18 +797,16 @@ function openMaterialForm(id) {
                 <div>${lbl('基材')}<input id="m-base" list="m-base-list" value="${esc(m.base)}" class="${inputCls}"><datalist id="m-base-list">${bases.map(b => `<option value="${esc(b)}">`).join('')}</datalist></div>
                 <div>${lbl('顏色')}${colorField(m.color)}</div>
             </div>
-            <div>${lbl('流動性')}<select id="m-flow" class="${inputCls}"><option value="高">高流動</option><option value="低">低流動</option></select></div>
             <div>${lbl('備註（MI 值、牌號）')}<input id="m-note" value="${esc(m.note)}" placeholder="例如：MI 20" class="${inputCls}"></div>
             <div class="grid grid-cols-2 gap-2">
                 <div>${lbl('每包 kg')}<input type="number" inputmode="decimal" step="any" id="m-bagkg" value="${esc(m.bagKg ?? 25)}" class="${inputCls}"></div>
-                <div>${lbl('安全庫存 kg')}<input type="number" inputmode="decimal" step="any" id="m-safety" value="${esc(m.safetyKg ?? '')}" placeholder="低於就提醒叫貨" class="${inputCls}"></div>
+                <div>${lbl('安全庫存（棧板）')}<input type="number" inputmode="decimal" step="any" min="0" id="m-safety" value="${Number(m.safetyKg) > 0 ? INV.round2(m.safetyKg / INV.PALLET_KG) : ''}" placeholder="例如 0.5，低於就提醒叫貨" class="${inputCls}"></div>
             </div>
             ${id ? `<label class="flex items-center gap-2 text-sm"><input type="checkbox" id="m-active" ${m.active !== false ? 'checked' : ''} class="w-4 h-4"> 使用中（取消勾選＝停用，不會出現在選單）</label>` : ''}
             <button onclick="submitMaterial('${id || ''}')" class="w-full bg-blue-600 text-white font-medium py-3 rounded-xl">儲存</button>
             ${id && !used ? `<button onclick="deleteMaterial('${id}')" class="w-full text-red-600 text-sm py-2">刪除這個原料</button>` : ''}
             ${id && used ? `<p class="text-xs text-slate-400 text-center">已有進出紀錄，不能刪除；不再使用請改成停用。</p>` : ''}
         </div>`);
-    $('m-flow').value = m.flow || '高';
 }
 // 原料顏色：從顏色名單選；名單沒有的選「其他」自己打。名單讀不到時就只有打字框
 function colorField(cur) {
@@ -740,15 +821,20 @@ function colorField(cur) {
 function submitMaterial(id) {
     const sel = $('m-color-sel');
     const color = (sel && sel.value !== '__other' ? sel.value : $('m-color').value).trim();
-    const base = $('m-base').value.trim(), flow = $('m-flow').value;
+    const base = $('m-base').value.trim();
     if (!base || !color) { toast('請填基材與顏色'); return; }
-    const dup = inv.materials.find(x => x.id !== id && x.base === base && x.color === color && x.flow === flow);
+    // 同名檢查只在新增或改了基材／顏色時做；合併前已存在的同名品項仍可編輯（例如改安全量、停用）
+    const old = id ? findMaterial(id) : null;
+    const renamed = !old || INV.materialName(old) !== INV.materialName({ base, color });
+    const dup = renamed && inv.materials.find(x => x.id !== id && x.active !== false && INV.materialName(x) === INV.materialName({ base, color }));
     if (dup) { toast('已經有同樣的品項了'); return; }
     const bagKg = Number($('m-bagkg').value);
     if (!(bagKg > 0)) { toast('每包 kg 要大於 0'); return; }
-    const safety = $('m-safety').value === '' ? null : Number($('m-safety').value);
+    const safetyPl = $('m-safety').value === '' ? null : Number($('m-safety').value);
+    if (safetyPl != null && !(safetyPl >= 0)) { toast('安全庫存要是 0 以上的棧板數'); return; }
+    const safety = safetyPl == null ? null : INV.round2(safetyPl * INV.PALLET_KG);
     api.saveMaterial({
-        id: id || api.newId('materials'), base, color, flow, note: $('m-note').value.trim(), bagKg,
+        id: id || api.newId('materials'), base, color, note: $('m-note').value.trim(), bagKg,
         safetyKg: safety, active: id ? $('m-active').checked : true
     });
     closeModal(); toast('已儲存');

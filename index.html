@@ -1649,9 +1649,19 @@
             return Math.round((3600 / ct) * cav * log.hours);
         }
 
-        // 原料品項名稱：與 inventory.html 的 INV.materialName 同一個規則（基材 顏色 高/低流動）
+        // 原料品項名稱：與 inventory.html 的 INV.materialName 同一個規則（PP 只寫顏色、其他寫「基材 顏色」，不顯示高低流動）
         function invMaterialName(m) {
-            return m ? [m.base, m.color, m.flow ? m.flow + '流動' : ''].filter(Boolean).join(' ') : '';
+            if (!m) return '';
+            const base = String(m.base || '').trim(), color = String(m.color || '').trim();
+            if (!base || base.toUpperCase() === 'PP') return color || base;
+            return [base, color].filter(Boolean).join(' ');
+        }
+        // 下拉選單用：兩筆使用中的原料同名時（合併前），補上舊的流動標註分辨
+        function invMaterialLabel(m, all) {
+            const n = invMaterialName(m);
+            if (!m || !m.flow) return n;
+            const dup = (all || []).some(x => x.id !== m.id && x.active !== false && invMaterialName(x) === n);
+            return dup ? `${n}（原${m.flow}流動）` : n;
         }
         // 這筆下模的理論用料 kg：模數 =（良品＋不良）÷ 穴數；只用紀錄當時存下的重量，舊紀錄沒有就回傳 null
         function logMaterialKg(log) {
@@ -2769,14 +2779,16 @@
         // ==================== 報價試算：報價 − 原料 = 剩餘 ====================
         const money = (v, d = 0) => `NT$ ${v.toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d })}`;
         // 依產品材質找原料庫存的進價（lastPrice／avgPrice 由 inventory.html 寫進 invMaterials）
-        // 先找品項全名相同的，找不到再比基底材質（如 PP）；有好幾筆時取最近進貨的那一筆
+        // 先找基底材質＋顏色都相同的（用欄位比，不用顯示名稱，因為名稱已不含 PP 與流動），找不到再比基底材質（如 PP）；有好幾筆時取最近進貨的那一筆
+        // 只看使用中的原料（合併後停用的那筆不算）
         // 只有 PP 而且產品沒寫顏色（如「PP」「PP 高流動」）時，優先用大紅或磚紅
         function findQuoteMaterial(p) {
             const key = String(p.material || '').trim().toLowerCase();
             if (!key) return null;
             const words = key.split(/\s+/);
-            const priced = (window.appData.invMaterials || []).filter(m => Number(m.lastPrice) > 0);
-            const byName = priced.filter(m => invMaterialName(m).toLowerCase() === key);
+            const priced = (window.appData.invMaterials || []).filter(m => m.active !== false && Number(m.lastPrice) > 0);
+            const byBaseColor = (m) => String(m.base || '').trim().toLowerCase() === words[0] && words.slice(1).includes(String(m.color || '').trim().toLowerCase());
+            const byName = priced.filter(byBaseColor);
             const byBase = priced.filter(m => String(m.base || '').trim().toLowerCase() === words[0]);
             const noColor = words.slice(1).every(w => /流動$/.test(w));
             const red = words[0] === 'pp' && noColor ? byBase.filter(m => /大紅|磚紅/.test(m.color || '')) : [];
@@ -2789,7 +2801,7 @@
             const colors = p.colors || [];
             if (colors.length < 2) return null;
             const base = String(p.material || '').trim().toLowerCase().split(/\s+/)[0].replace(/[^a-z]/g, '') || 'pp';
-            const priced = (window.appData.invMaterials || []).filter(m => Number(m.lastPrice) > 0 && String(m.base || '').trim().toLowerCase() === base);
+            const priced = (window.appData.invMaterials || []).filter(m => m.active !== false && Number(m.lastPrice) > 0 && String(m.base || '').trim().toLowerCase() === base);
             const found = [], missing = [];
             colors.forEach(c => {
                 const m = priced.filter(x => x.color === c).sort((a, b) => (b.lastPriceDate || '').localeCompare(a.lastPriceDate || ''))[0];
@@ -3185,7 +3197,7 @@
             const matSel = document.getElementById('log-material');
             const matPrev = matSel.value;
             const mats = (window.appData.invMaterials || []).filter(m => m.active !== false)
-                .map(m => ({ id: m.id, name: invMaterialName(m) })).sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant'));
+                .map((m, i, arr) => ({ id: m.id, name: invMaterialLabel(m, arr) })).sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant'));
             matSel.innerHTML = '<option value="">不指定</option>' + mats.map(m => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join('');
             if (mats.some(m => m.id === matPrev)) matSel.value = matPrev;
 
