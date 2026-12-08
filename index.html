@@ -2485,7 +2485,9 @@
             };
 
             window.api.addLog(newLog);
-            recordMoldChange(machine, document.getElementById('log-next-select').value, colorPickValue(document.getElementById('log-next-color')));
+            // 換模紀錄的時間是「現在」，補登前幾天的下模如果也寫，會把巡檢看板和模數算錯，所以只有下模日期是今天才寫
+            const isToday = newLog.date === todayLocal();
+            if (isToday) recordMoldChange(machine, document.getElementById('log-next-select').value, colorPickValue(document.getElementById('log-next-color')), newLog.id);
             document.getElementById('log-next-color').innerHTML = colorPickHtml('', LOG_COLOR_CLS);
             document.getElementById('log-next-select').value = '';
             clearProductSearch('log-next-select');
@@ -2494,13 +2496,28 @@
             document.getElementById('log-ng-qty').value = '0';
             document.getElementById('log-reason').value = '';
             clearProductSearch('log-product-select');
-            showToast('產程結案紀錄已新增');
+            showToast(isToday ? '產程結案紀錄已新增' : '產程結案紀錄已新增（不是今天的下模，不會寫進機台巡檢）');
         }
 
         function deleteLog(logId) {
             const log = window.appData.logs.find(l => l.id === logId);
             if (!log || !confirm(`確定刪除 ${log.date} ${log.machine} 的產程紀錄？`)) return;
             window.api.deleteLog(logId);
+            // 這筆下模當時自動寫的換模紀錄（有 logId 的才找得到；舊紀錄沒有）
+            const chg = (window.appData.machineChecks || []).find(c => c.kind === 'change' && c.logId === logId);
+            if (chg) {
+                if (window.currentUser?.role === 'admin') {
+                    if (confirm(`這筆下模在機台巡檢有一筆 ${patrolTime(chg.at)} 的換模紀錄，要一起刪除嗎？`)) {
+                        if (patrolEditId === chg.id) cancelPatrolEdit();
+                        window.api.deleteMachineCheck(chg.id);
+                        showToast('紀錄與巡檢的換模紀錄都已刪除');
+                        return;
+                    }
+                } else {
+                    showToast(`紀錄已刪除。機台巡檢還有一筆 ${patrolTime(chg.at)} 的換模紀錄，請管理者到巡檢分頁刪除`);
+                    return;
+                }
+            }
             showToast('紀錄已刪除');
         }
 
@@ -3411,13 +3428,13 @@
         }
 
         // 下模時登記換模：有選接著上的產品就從模數 0 開始；沒選就是「停機・換模中」
-        function recordMoldChange(machine, nextId, color) {
+        function recordMoldChange(machine, nextId, color, logId) {
             const p = (window.appData.products || []).find(x => x.id === nextId);
             const state = p
                 ? patrolMachineState(p, { code: machine.code, status: 'run', reason: '', color, shots: 0, cycle: null, feed: null, note: '下模時登記換模' })
                 : patrolMachineState(null, { code: machine.code, status: 'stop', reason: '換模中', color: '', shots: null, cycle: null, feed: null, note: '已下模，還沒上新模' });
             window.api.saveMachineCheck({
-                id: 'chk_' + Date.now(), kind: 'change', at: new Date().toISOString(),
+                id: 'chk_' + Date.now(), kind: 'change', at: new Date().toISOString(), logId: logId || '',
                 by: window.currentUser?.email || '', byName: window.currentUser?.name || '', machines: { [machine.id]: state }
             });
         }
