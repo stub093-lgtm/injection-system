@@ -730,7 +730,7 @@
                     </h2>
                     <p class="text-xs text-slate-500 mt-0.5">已自動帶上一次的值，沒變就不用動。有填模數、或改了狀態的機台才會存。</p>
                 </div>
-                <div id="patrol-rows" oninput="patrolDirty = true" onchange="patrolDirty = true" class="grid grid-cols-1 lg:grid-cols-3 gap-2"></div>
+                <div id="patrol-rows" oninput="patrolDirty = true; patrolTouch(event)" onchange="patrolDirty = true; patrolTouch(event)" class="grid grid-cols-1 lg:grid-cols-3 gap-2"></div>
                 <div class="flex gap-2 mt-3">
                     <button type="button" id="patrol-cancel-edit" onclick="cancelPatrolEdit()" class="hidden flex-1 bg-white border border-slate-300 text-slate-600 font-medium py-2.5 rounded-xl text-sm">取消修改</button>
                     <button type="button" onclick="savePatrolRound()" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-medium py-2.5 rounded-xl text-sm shadow-sm transition flex items-center justify-center gap-1.5">
@@ -3374,6 +3374,12 @@
             patrolDirty = true;
         }
 
+        // 這一列有動過（換產品、顏色、秒數、備註…）就要存；只打搜尋字不算，選了產品才算
+        function patrolTouch(e) {
+            const row = e.target.closest('.patrol-row');
+            if (row && e.target.type !== 'search') row.dataset.touched = '1';
+        }
+
         function patrolMachineState(p, extra) {
             return {
                 productId: p?.id || '', productCode: p?.code || '', productName: p?.name || '',
@@ -3398,7 +3404,7 @@
                 const status = q('.pt-status').value;
                 const reason = status === 'stop' ? q('.pt-reason').value : '';
                 const shotsRaw = q('.pt-shots').value.trim();
-                const touched = shotsRaw !== '' || status !== row.dataset.origStatus || reason !== (status === 'stop' ? row.dataset.origReason : '') || row.dataset.inc === '1';
+                const touched = shotsRaw !== '' || status !== row.dataset.origStatus || reason !== (status === 'stop' ? row.dataset.origReason : '') || row.dataset.inc === '1' || row.dataset.touched === '1';
                 if (!touched) continue;
                 const picked = q('.pt-pick').classList.contains('hidden') ? '' : q('.pt-pick select').value;
                 const p = products.find(x => x.id === (picked || row.dataset.pid));
