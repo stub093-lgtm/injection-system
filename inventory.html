@@ -549,11 +549,17 @@ function renderStock() {
             const box = g.alert ? 'border-red-300 bg-red-50' : 'border-slate-200 bg-white';
             const num = g.alert ? 'text-red-600' : 'text-slate-900';
             const sub = neg ? '負庫存' : (Math.abs(g.kg) < INV.PALLET_KG ? `約 ${INV.bagsOf(g.kg, 25)} 包` : '');
-            return `<button onclick="setStockView('detail')" class="text-left rounded-xl border ${box} p-4">
+            return `<div class="rounded-xl border ${box} p-4">
+                <button onclick="setStockView('detail')" class="block w-full text-left">
                 <div class="font-bold text-slate-700 text-lg leading-tight">${esc(g.name)}</div>
                 <div class="mt-2 ${num}"><span class="text-4xl font-extrabold">${p.toLocaleString('zh-TW', { maximumFractionDigits: 1, minimumFractionDigits: 1 })}</span> <span class="text-sm font-medium">棧板</span></div>
                 <div class="text-xs ${g.alert ? 'text-red-600' : 'text-slate-500'} mt-1 h-4">${sub}${g.alert && !neg ? (sub ? '・' : '') + '低於安全量' : ''}</div>
-            </button>`;
+                </button>
+                <div class="grid grid-cols-2 gap-1.5 mt-3">
+                    <button data-ids="${g.ids.join(',')}" onclick="summaryMove(this,'in')" class="text-xs bg-emerald-600 text-white py-1.5 rounded-lg">進料</button>
+                    <button data-ids="${g.ids.join(',')}" onclick="summaryMove(this,'out')" class="text-xs bg-orange-500 text-white py-1.5 rounded-lg">領料</button>
+                </div>
+            </div>`;
         }).join('');
         return;
     }
@@ -695,6 +701,15 @@ function openMoveForm(materialId, type) {
     renderDrawSelect();
     setMvType(mvState.type);
     setMvUnit('bag');
+}
+// 概要面的進料／領料：只有一筆就直接開表單；同名稱有多筆（同顏色、不同料）先選是哪一筆
+function summaryMove(btn, type) {
+    const ids = btn.dataset.ids.split(',');
+    if (ids.length === 1) { openMoveForm(ids[0], type); return; }
+    const mats = ids.map(id => inv.materials.find(m => m.id === id)).filter(Boolean);
+    openModal(`
+        <div class="flex items-center justify-between mb-4"><h3 class="font-bold text-lg">${type === 'in' ? '進料' : '領料'}：選哪一筆原料</h3><button onclick="closeModal()" class="text-slate-400 text-xl">&times;</button></div>
+        <div class="space-y-2">${mats.map(m => `<button onclick="openMoveForm('${m.id}','${type}')" class="w-full text-left bg-slate-50 hover:bg-slate-100 border border-slate-300 rounded-xl px-3 py-3 text-sm">${esc(matName(m))}${m.note ? '（' + esc(m.note) + '）' : ''}</button>`).join('')}</div>`);
 }
 function renderDrawSelect() {
     const ds = INV.openDraws(inv.moves).filter(d => d.materialId === $('f-mat').value);
