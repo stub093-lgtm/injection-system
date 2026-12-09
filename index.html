@@ -1195,13 +1195,14 @@
             }, 60);
         }
 
-        function listen(key, ref, onData) {
+        function listen(key, ref, onData, onError) {
             const unsub = fs.onSnapshot(ref, { includeMetadataChanges: true }, (snap) => {
                 syncMeta[key] = { fromCache: snap.metadata.fromCache, hasPendingWrites: snap.metadata.hasPendingWrites };
                 updateSyncBadge();
                 onData(snap);
                 scheduleRefresh();
             }, (err) => {
+                if (onError) { onError(err); return; }
                 console.warn(`監聽 ${key} 失敗:`, err);
                 window.showToast(errMsg(err));
             });
@@ -1235,16 +1236,16 @@
             });
             // 巡機紀錄（machineChecks）只載近 60 天，避免本機快取越存越大；讀不到（規則未開）就提示在巡檢分頁
             const patrolSince = new Date(Date.now() - 60 * 86400000).toISOString();
-            unsubs.push(fs.onSnapshot(fs.query(fs.collection(db, 'machineChecks'), fs.where('at', '>=', patrolSince)), snap => {
+            // 走 listen() 才會反映在同步狀態燈（離線存的巡機紀錄顯示「同步中／離線中」）
+            listen('machineChecks', fs.query(fs.collection(db, 'machineChecks'), fs.where('at', '>=', patrolSince)), snap => {
                 window.appData.machineChecks = snap.docs.map(d => ({ ...d.data(), id: d.id }))
                     .sort((a, b) => (b.at || '').localeCompare(a.at || ''));
                 window.appData.patrolDenied = false;
-                scheduleRefresh();
             }, err => {
                 console.warn('巡機紀錄讀取失敗（請確認 Firestore 規則）', err.code);
                 window.appData.patrolDenied = true;
                 scheduleRefresh();
-            }));
+            });
             // 備貨用的顏色名單（prepMeta/colors）。規則還沒貼上時讀不到，靜默略過，不影響 MES
             unsubs.push(fs.onSnapshot(fs.doc(db, 'prepMeta', 'colors'), snap => {
                 window.appData.shipColors = snap.exists() ? (snap.data().list || []) : [];
@@ -1361,6 +1362,9 @@
                 handleUser(auth.currentUser);
             },
             async logout() {
+                // 還有修改沒上傳就登出，這些修改可能上傳不了，先提醒
+                if (Object.values(syncMeta).some(m => m.hasPendingWrites)
+                    && !confirm('還有修改沒上傳到雲端（目前離線或網路慢）。\n現在登出，這些修改可能不會存到雲端。\n確定要登出？')) return;
                 try { localStorage.removeItem(CACHE_KEY); } catch (e) {}
                 await fa.signOut(auth);
             },
