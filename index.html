@@ -322,6 +322,7 @@
                         <!-- 動態填入 -->
                     </select>
                     <p id="sop-last-run" class="text-xs text-slate-500 mt-1.5"></p>
+                    <div id="sop-machine-bar" class="mt-2"></div>
                 </div>
                 <div class="flex flex-wrap items-center gap-2.5">
                     <button onclick="saveSopData()" class="need-editor bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl font-medium text-sm shadow-sm transition flex items-center space-x-2">
@@ -339,6 +340,9 @@
                 </div>
             </div>
 
+            <!-- 有機台版本的產品要先選機台才顯示條件卡 -->
+            <div id="sop-pick-machine" class="hidden bg-amber-50 border border-amber-200 text-amber-800 rounded-2xl p-5 text-sm no-print"></div>
+
             <!-- 可列印條件卡 -->
             <div id="printable-sop-card" class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-6 space-y-6">
                 <div class="border-b-2 border-slate-800 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -346,6 +350,7 @@
                         <div class="flex items-center space-x-2">
                             <span class="bg-slate-900 text-white text-xs font-bold px-2.5 py-1 rounded">SOP 標準成型條件卡</span>
                             <span id="sop-card-partno" class="text-sm font-mono font-bold text-blue-700"></span>
+                            <span id="sop-card-machine" class="text-sm font-bold text-slate-700"></span>
                         </div>
                         <h3 id="sop-card-partname" class="text-xl font-bold text-slate-900 mt-1">請選擇產品</h3>
                         <div id="sop-card-updated" class="text-[11px] text-slate-500 mt-0.5"></div>
@@ -585,7 +590,8 @@
                     </div>
                     <div>
                         <label class="block text-xs font-semibold text-slate-600 mb-1">機台編號</label>
-                        <select id="log-machine" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none"></select>
+                        <select id="log-machine" onchange="updateLogStandardPreview()" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none"></select>
+                        <p id="log-cycle-hint" class="text-[11px] text-amber-700 mt-1"></p>
                     </div>
                     <div class="sm:col-span-2">
                         <label class="block text-xs font-semibold text-slate-600 mb-1">生產產品 <span id="log-product-count" class="font-normal text-slate-400"></span></label>
@@ -1304,6 +1310,10 @@
             return { updatedAt: new Date().toISOString(), updatedBy: window.currentUser?.email || '' };
         }
 
+        // 某產品的機台版本文件 id（sops/{產品id}@{機台id}）；刪除、合併、匯入時要跟主條件一起處理
+        function sopVersionKeys(productId) {
+            return Object.keys(window.appData.sops || {}).filter(k => k.startsWith(productId + '@'));
+        }
         function stripId(obj) {
             const { id, ...rest } = obj;
             return rest;
@@ -1389,6 +1399,7 @@
                 const batch = fs.writeBatch(db);
                 batch.delete(fs.doc(db, 'products', id));
                 batch.delete(fs.doc(db, 'sops', id));
+                sopVersionKeys(id).forEach(k => batch.delete(fs.doc(db, 'sops', k)));
                 bg(batch.commit());
             },
             // 合併重複產品：佔位產品的出貨編號、顏色搬到保留的產品，刪掉佔位產品；
@@ -1403,6 +1414,7 @@
                     ops.push({ type: 'update', ref: fs.doc(db, 'products', keepId), data: { shipCode: rm.shipCode, colors, ...stamp() } });
                     ops.push({ type: 'delete', ref: fs.doc(db, 'products', removeId) });
                     ops.push({ type: 'delete', ref: fs.doc(db, 'sops', removeId) });
+                    sopVersionKeys(removeId).forEach(k => ops.push({ type: 'delete', ref: fs.doc(db, 'sops', k) }));
                     remap.set(removeId, keep);
                 });
                 let logCount = 0, prepCount = 0, prepOk = true;
@@ -1434,6 +1446,8 @@
                 batch.set(fs.doc(fs.collection(db, 'sops', productId, 'history')), data);
                 bg(batch.commit());
             },
+            // 刪除機台版本（只限管理者；修改紀錄 history 留著）
+            deleteSop(key) { bg(fs.deleteDoc(fs.doc(db, 'sops', key))); },
             async loadSopHistory(productId) {
                 const q = fs.query(fs.collection(db, 'sops', productId, 'history'), fs.orderBy('updatedAt', 'desc'), fs.limit(30));
                 const snap = await fs.getDocs(q);
@@ -1476,6 +1490,7 @@
                 window.appData.products.filter(p => !keepP.has(p.id)).forEach(p => {
                     ops.push({ type: 'delete', ref: fs.doc(db, 'products', p.id) });
                     ops.push({ type: 'delete', ref: fs.doc(db, 'sops', p.id) });
+                    sopVersionKeys(p.id).forEach(k => ops.push({ type: 'delete', ref: fs.doc(db, 'sops', k) }));
                 });
                 window.appData.logs.filter(l => !keepL.has(l.id)).forEach(l => ops.push({ type: 'delete', ref: fs.doc(db, 'logs', l.id) }));
                 await commitInChunks(ops);
@@ -1696,6 +1711,9 @@
         // SOP 表單是否有未儲存的修改（防止其他裝置同步時把正在輸入的內容蓋掉）
         let sopDirty = false;
         let sopLoadedProductId = null;
+        let sopLoadedKey = null;      // 畫面上那一份的文件 id（主條件＝產品id，機台版本＝產品id@機台id）
+        let sopMachineId = null;      // 正在看哪一份：'' 主條件、機台id 機台版本、null 還沒選（有機台版本的產品）
+        let sopPending = null;        // 剛新增、雲端還沒回傳的機台版本 { key, data }
         document.addEventListener('DOMContentLoaded', () => {
             document.getElementById('printable-sop-card').addEventListener('input', () => { sopDirty = true; });
         });
@@ -1793,6 +1811,7 @@
             shown.forEach(p => {
                 const totalShotWeight = (p.partWeight * p.cavities + p.runnerWeight).toFixed(1);
                 const hourlyOutput = Math.floor((3600 / p.cycleTime) * p.cavities);
+                const cycleNote = machineCycleNote(p);
 
                 const tr = document.createElement('tr');
                 tr.className = 'hover:bg-slate-50/80 transition';
@@ -1809,7 +1828,7 @@
                     <td class="py-3.5 px-4 text-right font-mono text-slate-500">${p.runnerWeight.toFixed(1)} g</td>
                     <td class="py-3.5 px-4 text-right font-mono font-semibold text-slate-800">${totalShotWeight} g</td>
                     <td class="py-3.5 px-4 text-center">
-                        <span class="bg-blue-50 text-blue-700 font-bold px-2.5 py-1 rounded-lg text-xs">${p.cycleTime} s</span>
+                        <span class="bg-blue-50 text-blue-700 font-bold px-2.5 py-1 rounded-lg text-xs">${p.cycleTime} s</span>${cycleNote ? `<div class="text-[11px] text-slate-500 mt-1">${cycleNote}</div>` : ''}
                     </td>
                     <td class="py-3.5 px-4 text-right font-bold text-emerald-700">${hourlyOutput.toLocaleString()} pcs</td>
                     <td class="py-3.5 px-4 text-center space-x-1">
@@ -1838,7 +1857,7 @@
                         </div>
                         <div class="grid grid-cols-3 gap-2 text-center">
                             <div class="bg-slate-50 rounded-lg py-1.5"><div class="text-[11px] text-slate-500">穴數</div><div class="font-bold text-slate-800">${p.cavities}</div></div>
-                            <div class="bg-blue-50 rounded-lg py-1.5"><div class="text-[11px] text-blue-600">週期</div><div class="font-bold text-blue-800">${p.cycleTime}s</div></div>
+                            <div class="bg-blue-50 rounded-lg py-1.5"><div class="text-[11px] text-blue-600">週期</div><div class="font-bold text-blue-800">${p.cycleTime}s</div>${cycleNote ? `<div class="text-[10px] text-blue-600 leading-tight px-1">${cycleNote}</div>` : ''}</div>
                             <div class="bg-emerald-50 rounded-lg py-1.5"><div class="text-[11px] text-emerald-600">時產量</div><div class="font-bold text-emerald-800">${hourlyOutput.toLocaleString()}</div></div>
                         </div>
                         <div class="text-xs text-slate-600">單件 ${p.partWeight.toFixed(1)}g ・ 料頭 ${p.runnerWeight.toFixed(1)}g ・ 每模 ${totalShotWeight}g</div>
@@ -2255,6 +2274,7 @@
                 }
             }
             sopDirty = false;
+            if (sel.value !== sopLoadedProductId) { sopMachineId = null; sopPending = null; }
             loadSopForSelectedProduct();
         }
 
@@ -2279,12 +2299,21 @@
             if (!product) {
                 document.getElementById('sop-card-partno').textContent = '';
                 document.getElementById('sop-card-partname').textContent = '請先新增產品';
+                renderSopMachineBar(null, []);
+                document.getElementById('sop-pick-machine').classList.add('hidden');
+                document.getElementById('printable-sop-card').classList.remove('hidden');
                 return;
             }
-            const sop = window.appData.sops[prodId] || {};
+            if (sopPending && window.appData.sops[sopPending.key]) sopPending = null;
+            const vers = sopVersionIds(prodId);
+            // 看的機台版本被刪掉了 → 回到預設；沒有機台版本的產品直接看主條件
+            if (sopMachineId && !vers.includes(sopMachineId)) sopMachineId = null;
+            if (sopMachineId === null && !vers.length) sopMachineId = '';
+            const key = sopMachineId === null ? null : sopKey(prodId, sopMachineId);
+            const sop = (key && (window.appData.sops[key] || (sopPending?.key === key ? sopPending.data : null))) || {};
 
-            // 同步觸發的重繪：正在編輯同一產品時，不覆蓋使用者輸入中的欄位
-            if (sopDirty && prodId === sopLoadedProductId) {
+            // 同步觸發的重繪：正在編輯同一份條件時，不覆蓋使用者輸入中的欄位
+            if (sopDirty && key === sopLoadedKey) {
                 if (sop.updatedAt !== sopLoadedVersion && !sopConflictWarned) {
                     sopConflictWarned = true;
                     alert(`注意：${memberName(sop.updatedBy)} 剛剛修改了這個產品的成型條件。\n您畫面上尚未儲存的內容已保留；若按儲存，會以您的版本為準（對方版本仍可在「修改紀錄」找回）。`);
@@ -2292,14 +2321,30 @@
                 return;
             }
             sopLoadedProductId = prodId;
+            sopLoadedKey = key;
             sopLoadedVersion = sop.updatedAt;
             sopConflictWarned = false;
 
+            renderSopMachineBar(product, vers);
+            const pick = document.getElementById('sop-pick-machine');
+            pick.classList.toggle('hidden', key !== null);
+            document.getElementById('printable-sop-card').classList.toggle('hidden', key === null);
+            if (key === null) {
+                pick.textContent = `這個產品有 ${vers.length + 1} 台的條件，請先選機台`;
+                sopDirty = false;
+                return;
+            }
+
+            const mainMid = (window.appData.sops[prodId] || {}).machineId;
+            document.getElementById('sop-card-machine').textContent = sopMachineId ? `機台 ${machineCode(sopMachineId)}` : (mainMid ? `機台 ${machineCode(mainMid)}（主條件）` : '');
             document.getElementById('sop-card-partno').textContent = product.code;
             document.getElementById('sop-card-partname').textContent = product.name;
             document.getElementById('sop-card-material').textContent = product.material;
             document.getElementById('sop-card-cavities').textContent = product.cavities;
-            document.getElementById('sop-card-cycletime').textContent = product.cycleTime;
+            // 機台版本有自己的標準週期，可以直接改；主條件照舊顯示產品週期
+            const cyc = document.getElementById('sop-card-cycletime');
+            if (sopMachineId) cyc.innerHTML = `<input type="number" id="sop-ver-cycle" inputmode="decimal" min="0" step="0.1" value="${esc(sop.cycleTime ?? '')}" class="w-20 bg-white border border-slate-300 rounded-lg px-2 py-0.5 text-sm font-semibold text-slate-800 focus:ring-2 focus:ring-blue-500 outline-none">`;
+            else cyc.textContent = product.cycleTime;
             document.getElementById('sop-card-weights').textContent = `單件 ${product.partWeight}g / 料頭 ${product.runnerWeight}g`;
             document.getElementById('sop-card-updated').textContent = sop.updatedAt ? `最後修改：${fmtTime(sop.updatedAt)}　${memberName(sop.updatedBy)}` : '';
 
@@ -2333,7 +2378,26 @@
         function saveSopData() {
             const prodId = document.getElementById('sop-product-select').value;
             if (!prodId) return;
+            if (sopMachineId === null) { showToast('這個產品有機台版本，請先選機台'); return; }
+            const sop = readSopForm();
+            if (sopMachineId) {
+                // 機台版本：自己的標準週期（不可填 999 佔位值）
+                const ct = parseFloat(document.getElementById('sop-ver-cycle')?.value);
+                if (!(ct > 0) || isUnfilled({ cycleTime: ct })) { showToast('機台版本的標準週期要填大於 0 的秒數（不可填 999）'); return; }
+                Object.assign(sop, { productId: prodId, machineId: sopMachineId, cycleTime: ct });
+            } else {
+                // 主條件：標明是哪一台
+                const mSel = document.getElementById('sop-main-machine');
+                sop.machineId = mSel ? mSel.value : ((window.appData.sops[prodId] || {}).machineId || '');
+            }
 
+            sopDirty = false;
+            window.api.saveSop(sopKey(prodId, sopMachineId), sop);
+            showToast('成型條件已儲存（已留存一筆修改紀錄）');
+        }
+
+        // 讀畫面上的成型條件欄位（儲存、新增機台版本共用）
+        function readSopForm() {
             // 數字欄位存成 number，空白存 null
             const sop = {};
             SOP_FIELDS.forEach(([id, key]) => {
@@ -2350,10 +2414,7 @@
             // 沒有吹氣就不留秒數與延遲位置
             if (sop.blowCavity !== '有') { sop.blowCavity = '無'; sop.blowCavityTime = null; sop.blowCavityDelay = null; }
             if (sop.blowCore !== '有') { sop.blowCore = '無'; sop.blowCoreTime = null; sop.blowCoreDelay = null; }
-
-            sopDirty = false;
-            window.api.saveSop(prodId, sop);
-            showToast('成型條件已儲存（已留存一筆修改紀錄）');
+            return sop;
         }
 
         // ---------- SOP 修改紀錄 ----------
@@ -2366,18 +2427,20 @@
             meteringStroke: '計量行程', meteringTimeActual: '加料時間(實際)', suckBack: '鬆退', backPressure: '背壓',
             coolingTime: '冷卻時間', openStroke: '開模行程', ejectType: '脫模方式', ejector: '頂出', chainLinks: '拉鏈目數',
             blowCavity: '母模吹氣', blowCavityTime: '母模吹氣秒數', blowCavityDelay: '母模吹氣延遲位置',
-            blowCore: '公模吹氣', blowCoreTime: '公模吹氣秒數', blowCoreDelay: '公模吹氣延遲位置', notes: '備註'
+            blowCore: '公模吹氣', blowCoreTime: '公模吹氣秒數', blowCoreDelay: '公模吹氣延遲位置', notes: '備註',
+            cycleTime: '標準週期'   // 只有機台版本有
         };
         let historyCache = [];
 
         async function openSopHistory() {
             const prodId = document.getElementById('sop-product-select').value;
             if (!prodId) return;
+            if (sopMachineId === null) { showToast('這個產品有機台版本，請先選機台'); return; }
             const list = document.getElementById('history-list');
             list.innerHTML = '<div class="text-slate-500"><i class="fa-solid fa-spinner fa-spin mr-1"></i>載入中…</div>';
             document.getElementById('history-modal').classList.remove('hidden');
             try {
-                historyCache = await window.api.loadSopHistory(prodId);
+                historyCache = await window.api.loadSopHistory(sopKey(prodId, sopMachineId));
             } catch (e) {
                 list.innerHTML = '<div class="text-rose-600">讀取失敗，請確認網路連線</div>';
                 return;
@@ -2416,11 +2479,110 @@
                 const el = document.getElementById(id);
                 if (el) el.value = h[key] ?? '';
             });
+            const verCycle = document.getElementById('sop-ver-cycle');
+            if (verCycle && h.cycleTime > 0) verCycle.value = h.cycleTime;
             updateEjectTypeUI();
             updateBlowUI();
             sopDirty = true;
             document.getElementById('history-modal').classList.add('hidden');
             showToast('已載入舊版本到畫面，確認無誤後請按「儲存成型條件」');
+        }
+
+        // ==================== 成型條件分機台 ====================
+        // 主條件＝sops/{產品id}（machineId 標明是哪一台）；機台版本＝sops/{產品id}@{機台id}，整張條件＋自己的 cycleTime
+        // 模穴數、單件重、料頭重、原料跟模具走，不另存。同一台只有一份：新增不列主條件那台，主條件改標不列已有版本的機台
+        function sopKey(prodId, machineId) { return machineId ? `${prodId}@${machineId}` : prodId; }
+        function machineCode(id) { return (window.appData.machines || []).find(m => m.id === id)?.code || '?'; }
+        // 這個產品有機台版本的機台 id（依機台編號排序）
+        function sopVersionIds(prodId) {
+            const pre = prodId + '@';
+            const keys = Object.keys(window.appData.sops || {});
+            if (sopPending && !keys.includes(sopPending.key)) keys.push(sopPending.key);
+            return keys.filter(k => k.startsWith(pre)).map(k => k.slice(pre.length))
+                .sort((a, b) => machineCode(a).localeCompare(machineCode(b), 'zh-Hant', { numeric: true }));
+        }
+        // 某產品在某台機的標準週期：有機台版本用版本週期，沒有就用主條件（產品）週期
+        function machineCycle(product, machineId) {
+            const v = machineId ? window.appData.sops[sopKey(product.id, machineId)] : null;
+            return v && Number(v.cycleTime) > 0 ? Number(v.cycleTime) : product.cycleTime;
+        }
+        // 產品清單週期旁的小字，例：（#03）・#07 32 s；沒標機台也沒版本就空白（已 esc）
+        function machineCycleNote(p) {
+            const mainMid = (window.appData.sops[p.id] || {}).machineId;
+            const vers = sopVersionIds(p.id);
+            if (!mainMid && !vers.length) return '';
+            return esc((mainMid ? `（${machineCode(mainMid)}）` : '') + vers.map(mid => `・${machineCode(mid)} ${window.appData.sops[sopKey(p.id, mid)]?.cycleTime ?? '?'} s`).join(''));
+        }
+
+        function renderSopMachineBar(product, vers) {
+            const bar = document.getElementById('sop-machine-bar');
+            if (!product) { bar.innerHTML = ''; return; }
+            const mainMid = (window.appData.sops[product.id] || {}).machineId || '';
+            const active = (window.appData.machines || []).filter(m => m.active !== false);
+            const opt = m => `<option value="${esc(m.id)}">${esc(m.code)}</option>`;
+            const btn = (mid, text) => `<button type="button" onclick="selectSopMachine('${esc(mid)}')" class="px-3 py-1.5 rounded-lg text-xs font-medium border ${sopMachineId === mid ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'}">${esc(text)}</button>`;
+            const row = (mainMid || vers.length)
+                ? `<div class="flex flex-wrap gap-1.5">${btn('', `主條件（${mainMid ? machineCode(mainMid) : '未標機台'}）`)}${vers.map(mid => btn(mid, machineCode(mid))).join('')}</div>` : '';
+            let tools = '';
+            if (sopMachineId === '') {
+                const mainOpts = active.filter(m => !vers.includes(m.id));
+                if (mainMid && !mainOpts.some(m => m.id === mainMid)) mainOpts.push({ id: mainMid, code: machineCode(mainMid) });
+                tools += `<label class="text-xs text-slate-600">主條件機台<select id="sop-main-machine" onchange="sopDirty = true" class="ml-1 bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs"><option value="">未標</option>${mainOpts.map(opt).join('')}</select></label>`;
+            }
+            if (sopMachineId !== null && !isUnfilled(product)) {
+                const addOpts = active.filter(m => m.id !== mainMid && !vers.includes(m.id));
+                if (!mainMid) tools += `<span class="text-xs text-slate-400">標好主條件機台並儲存後，才能新增機台版本</span>`;
+                else if (addOpts.length) tools += `<span class="inline-flex gap-1"><select id="sop-new-machine" class="bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs"><option value="">選機台</option>${addOpts.map(opt).join('')}</select><button type="button" onclick="addSopVersion()" class="bg-white border border-blue-300 text-blue-700 hover:bg-blue-50 px-2.5 py-1 rounded-lg text-xs font-medium">＋新增機台版本</button></span>`;
+            }
+            if (sopMachineId) tools += `<button type="button" onclick="deleteSopVersion()" class="need-admin bg-white border border-rose-300 text-rose-600 hover:bg-rose-50 px-2.5 py-1 rounded-lg text-xs">刪除這台的版本</button>`;
+            bar.innerHTML = row + (tools ? `<div class="need-editor flex flex-wrap items-center gap-2 mt-1.5">${tools}</div>` : '');
+            const mSel = document.getElementById('sop-main-machine');
+            if (mSel) mSel.value = mainMid;
+        }
+
+        function selectSopMachine(mid) {
+            if (mid === sopMachineId) return;
+            if (sopDirty && !confirm('目前的成型條件尚未儲存，切換機台會放棄修改，確定嗎？')) return;
+            sopDirty = false;
+            sopMachineId = mid;
+            loadSopForSelectedProduct();
+        }
+
+        // 新增機台版本：複製目前畫面的條件（含週期）存成那台的版本，再切過去讓使用者改
+        function addSopVersion() {
+            if (!['admin', 'editor'].includes(window.currentUser?.role)) return;
+            const prodId = document.getElementById('sop-product-select').value;
+            const product = window.appData.products.find(x => x.id === prodId);
+            if (!product || sopMachineId === null) return;
+            if (isUnfilled(product)) { showToast('成型數據未填的產品不能新增機台版本'); return; }
+            const mainMid = (window.appData.sops[prodId] || {}).machineId;
+            if (!mainMid) { showToast('請先標好主條件是哪一台並儲存'); return; }
+            if (sopDirty) { showToast('目前的條件還沒儲存，請先儲存再新增機台版本'); return; }
+            const mid = document.getElementById('sop-new-machine')?.value;
+            if (!mid) { showToast('請先選要新增哪一台'); return; }
+            if (mid === mainMid || sopVersionIds(prodId).includes(mid)) { showToast(`${machineCode(mid)} 已經有條件了`); return; }
+            const verCycle = parseFloat(document.getElementById('sop-ver-cycle')?.value);
+            const data = { ...readSopForm(), productId: prodId, machineId: mid, cycleTime: sopMachineId && verCycle > 0 ? verCycle : product.cycleTime };
+            const key = sopKey(prodId, mid);
+            window.api.saveSop(key, data);
+            sopPending = { key, data };
+            sopMachineId = mid;
+            loadSopForSelectedProduct();
+            showToast(`已新增 ${machineCode(mid)} 的版本（複製目前條件），改好週期與條件後請按儲存`);
+        }
+
+        function deleteSopVersion() {
+            if (window.currentUser?.role !== 'admin' || !sopMachineId) return;
+            const prodId = document.getElementById('sop-product-select').value;
+            const product = window.appData.products.find(x => x.id === prodId);
+            if (!confirm(`確定刪除「${product?.name || ''}」在 ${machineCode(sopMachineId)} 的機台版本？\n刪除後這台改用主條件週期計算。`)) return;
+            const key = sopKey(prodId, sopMachineId);
+            if (sopPending?.key === key) sopPending = null;
+            window.api.deleteSop(key);
+            sopDirty = false;
+            sopMachineId = '';
+            loadSopForSelectedProduct();
+            showToast('機台版本已刪除');
         }
 
         // ===== 上次下模提示 =====
@@ -2441,7 +2603,17 @@
             renderLastRunHint(prodId, 'log-last-run');
             const hours = parseFloat(document.getElementById('log-hours').value) || 0;
             const product = window.appData.products.find(x => x.id === prodId);
+            const machineId = document.getElementById('log-machine').value;
+            const hint = document.getElementById('log-cycle-hint');
+            hint.textContent = '';
 
+            // 選的機台沒有專屬條件、也不是主條件那台 → 用主條件週期，並小字提醒（只對有標機台或有機台版本的產品）
+            if (product && machineId && !isUnfilled(product)) {
+                const mainMid = (window.appData.sops[product.id] || {}).machineId;
+                if ((mainMid || sopVersionIds(product.id).length) && machineId !== mainMid && !window.appData.sops[sopKey(product.id, machineId)]) {
+                    hint.textContent = `${machineCode(machineId)} 沒有專屬條件，以主條件週期 ${product.cycleTime} 秒計算`;
+                }
+            }
             if (!product || hours <= 0) {
                 document.getElementById('log-std-preview').textContent = '-- pcs';
                 return;
@@ -2451,7 +2623,7 @@
                 return;
             }
 
-            const stdQty = Math.round((3600 / product.cycleTime) * product.cavities * hours);
+            const stdQty = Math.round((3600 / machineCycle(product, machineId)) * product.cavities * hours);
             document.getElementById('log-std-preview').textContent = stdQty.toLocaleString() + ' pcs';
         }
 
@@ -2474,7 +2646,7 @@
                 // 規格快照：產品日後被修改或刪除，歷史紀錄的標準量與達成率仍正確
                 productCode: product?.code ?? '',
                 productName: product?.name ?? '',
-                cycleTime: product?.cycleTime ?? null,
+                cycleTime: machineCycle(product, machine.id),   // 這台有機台版本就用版本週期
                 cavities: product?.cavities ?? null,
                 partWeight: product?.partWeight ?? null,
                 runnerWeight: product?.runnerWeight ?? null,
