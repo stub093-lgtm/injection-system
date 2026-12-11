@@ -769,6 +769,7 @@
                         <label class="block text-xs font-semibold text-slate-600 mb-1.5">產品 <span id="calc-product-count" class="font-normal text-slate-400"></span></label>
                         <input type="search" id="calc-product-search" oninput="onProductSearch('calc-product-select')" placeholder="打品名幾個字搜尋，如：彩陶" autocomplete="off" class="w-full mb-1.5 bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none">
                         <select id="calc-product-select" onchange="runScheduleCalc()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-medium focus:ring-2 focus:ring-blue-500 outline-none"></select>
+                        <select id="calc-machine" onchange="runScheduleCalc()" class="hidden w-full mt-1.5 bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none"></select>
                         <div id="calc-info" class="text-xs text-slate-500 mt-1.5"></div>
                     </div>
 
@@ -876,6 +877,7 @@
                         <label class="block text-xs font-semibold text-slate-600 mb-1.5">產品 <span id="quote-product-count" class="font-normal text-slate-400"></span></label>
                         <input type="search" id="quote-product-search" oninput="onProductSearch('quote-product-select')" placeholder="打品名幾個字搜尋，如：彩陶" autocomplete="off" class="w-full mb-1.5 bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none">
                         <select id="quote-product-select" onchange="runQuoteCalc()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-medium outline-none"></select>
+                        <select id="quote-machine" onchange="runQuoteCalc()" class="hidden w-full mt-1.5 bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm outline-none"></select>
                         <div id="quote-info" class="text-xs text-slate-500 mt-1.5"></div>
                     </div>
                     <div>
@@ -2906,8 +2908,26 @@
             runQuoteCalc();
         }
 
+        // 試算的機台選單：只有有機台版本的產品才出現，預設主條件那台；回傳換成那台週期的產品（複本，不改原資料）
+        function calcMachineProduct(p, selId) {
+            const sel = document.getElementById(selId);
+            const vers = p ? sopVersionIds(p.id) : [];
+            if (!vers.length) { sel.classList.add('hidden'); sel.innerHTML = ''; sel.dataset.html = ''; return p; }
+            const mainMid = (window.appData.sops[p.id] || {}).machineId;
+            const html = `<option value="">主條件 ${esc(machineCode(mainMid))}（${esc(p.cycleTime)}s）</option>`
+                + vers.map(mid => `<option value="${esc(mid)}">${esc(machineCode(mid))}（${esc(machineCycle(p, mid))}s）</option>`).join('');
+            if (sel.dataset.html !== html) {
+                const prev = sel.value;
+                sel.innerHTML = html;
+                sel.dataset.html = html;
+                sel.value = vers.includes(prev) ? prev : '';
+            }
+            sel.classList.remove('hidden');
+            return sel.value ? { ...p, cycleTime: machineCycle(p, sel.value) } : p;
+        }
+
         function runProdCalc() {
-            const p = window.appData.products.find(x => x.id === document.getElementById('calc-product-select').value);
+            const p = calcMachineProduct(window.appData.products.find(x => x.id === document.getElementById('calc-product-select').value), 'calc-machine');
             if (!document.querySelector('.calc-mode.bg-white')) setCalcModeUI();
             if (!p) { document.getElementById('calc-info').textContent = '請先新增產品'; return; }
             const loss = parseFloat(document.getElementById('calc-loss-rate').value) || 0;
@@ -3006,7 +3026,7 @@
         // 只在換產品或庫存進價變動時自動帶入，使用者手動改過的單價不會被蓋掉
         let quotePriceKey = '';
         function runQuoteCalc() {
-            const p = window.appData.products.find(x => x.id === document.getElementById('quote-product-select').value);
+            const p = calcMachineProduct(window.appData.products.find(x => x.id === document.getElementById('quote-product-select').value), 'quote-machine');
             if (!p) return;
             const multi = findQuoteColorPrice(p);
             const mat = multi ? null : findQuoteMaterial(p);
