@@ -100,16 +100,24 @@
                 <a href="inventory.html" title="原料庫存" class="need-member bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 h-8 px-2 sm:px-2.5 rounded-lg text-xs font-medium transition flex items-center gap-1.5">
                     <i class="fa-solid fa-warehouse text-amber-400"></i><span>原料<span class="hidden sm:inline">庫存</span></span>
                 </a>
-                <button onclick="exportData()" title="備份下載" class="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 h-8 px-2 sm:px-2.5 rounded-lg text-xs font-medium transition flex items-center gap-1.5">
-                    <i class="fa-solid fa-download text-blue-400"></i><span class="hidden sm:inline">備份下載</span>
-                </button>
-                <button onclick="document.getElementById('import-file-input').click()" title="匯入資料" class="need-admin bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 h-8 px-2 sm:px-2.5 rounded-lg text-xs font-medium transition flex items-center gap-1.5">
-                    <i class="fa-solid fa-upload text-emerald-400"></i><span class="hidden sm:inline">匯入資料</span>
-                </button>
+                <!-- 更多選單：備份下載、匯入資料、登出收在 ⋮ 裡，避免現場誤觸 -->
+                <div id="header-menu-wrap" class="relative">
+                    <button type="button" onclick="toggleHeaderMenu(event)" title="更多" aria-label="更多" class="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 h-8 w-8 rounded-lg text-xs font-medium transition flex items-center justify-center">
+                        <i class="fa-solid fa-ellipsis-vertical"></i>
+                    </button>
+                    <div id="header-menu" class="hidden absolute right-0 top-full mt-1.5 w-40 bg-slate-800 border border-slate-700 rounded-lg shadow-lg py-1 z-40">
+                        <button type="button" onclick="closeHeaderMenu(); exportData()" class="w-full text-left px-3 py-2.5 text-sm text-slate-200 hover:bg-slate-700 flex items-center gap-2">
+                            <i class="fa-solid fa-download text-blue-400 w-4"></i>備份下載
+                        </button>
+                        <button type="button" onclick="closeHeaderMenu(); document.getElementById('import-file-input').click()" class="need-admin w-full text-left px-3 py-2.5 text-sm text-slate-200 hover:bg-slate-700 flex items-center gap-2">
+                            <i class="fa-solid fa-upload text-emerald-400 w-4"></i>匯入資料
+                        </button>
+                        <button type="button" onclick="closeHeaderMenu(); window.api.logout()" class="need-member w-full text-left px-3 py-2.5 text-sm text-rose-400 hover:bg-slate-700 flex items-center gap-2 border-t border-slate-700 mt-1">
+                            <i class="fa-solid fa-right-from-bracket w-4"></i>登出
+                        </button>
+                    </div>
+                </div>
                 <input type="file" id="import-file-input" accept=".json" onchange="importData(event)" class="hidden">
-                <button onclick="window.api.logout()" title="登出" class="need-member bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 h-8 px-2 sm:px-2.5 rounded-lg text-xs font-medium transition flex items-center gap-1.5">
-                    <i class="fa-solid fa-right-from-bracket text-rose-400"></i><span class="hidden sm:inline">登出</span>
-                </button>
             </div>
         </div>
 
@@ -728,6 +736,7 @@
                     <span class="text-xs text-slate-400">每台顯示最後一次巡到的狀態</span>
                 </div>
                 <p id="patrol-denied" class="hidden text-xs text-rose-600 mb-2">讀不到巡機資料（可能是 Firestore 規則還沒開放），請告訴 Claude。</p>
+                <div id="patrol-summary" class="flex flex-wrap gap-1.5 mb-3 text-xs"></div>
                 <div id="patrol-board" class="grid grid-cols-2 lg:grid-cols-4 gap-2"></div>
             </div>
 
@@ -737,7 +746,7 @@
                         <i class="fa-solid fa-pen-to-square text-blue-600"></i>
                         <span id="patrol-form-title">記錄這一圈</span>
                     </h2>
-                    <p class="text-xs text-slate-500 mt-0.5">已自動帶上一次的值，沒變就不用動。有填模數、或改了狀態的機台才會存。</p>
+                    <p class="text-xs text-slate-500 mt-0.5">已自動帶上一次的值。有填模數、改了狀態、或按了「狀態不變」的機台才會存。</p>
                 </div>
                 <div id="patrol-rows" oninput="patrolDirty = true; patrolTouch(event)" onchange="patrolDirty = true; patrolTouch(event)" class="grid grid-cols-1 lg:grid-cols-3 gap-2"></div>
                 <div class="flex gap-2 mt-3">
@@ -1652,6 +1661,17 @@
     <!-- 介面操作函數 -->
     <script>
         // ===== 共用工具 =====
+        // 頁首 ⋮ 選單：點按鈕開關，點選單外面就關
+        function toggleHeaderMenu(e) {
+            e.stopPropagation();
+            document.getElementById('header-menu').classList.toggle('hidden');
+        }
+        function closeHeaderMenu() {
+            document.getElementById('header-menu').classList.add('hidden');
+        }
+        document.addEventListener('click', e => {
+            if (!e.target.closest('#header-menu-wrap')) closeHeaderMenu();
+        });
         // HTML 跳脫：所有使用者輸入的文字放進 innerHTML 前都要經過這裡，避免 XSS / 引號破版
         function esc(v) {
             return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -3427,7 +3447,12 @@
         // machineChecks 一圈一筆：{ at, kind:'round'(巡機)|'change'(下模時登記換模), by, byName, machines: { 機台id: 狀態 } }
         // 模數＝機台計數器累計模次：換模歸零、換色不歸零。這裡只負責記錄，相減與分析之後再做
         const PATROL_REASONS = ['無單', '人力不足', '換模中', '修模', '待料', '其他'];
-        const PATROL_SLOW = 1.1;   // 全程秒數 ≥ 標準週期 × 1.1 就標黃
+        const PATROL_SLOW = 1.1;   // 全程秒數 ≥ 標準週期 × 1.1 就提醒偏慢（橘字）
+        const PATROL_FAST = 0.9;   // 全程秒數 ≤ 標準週期 × 0.9 就提醒偏快（藍字，注意品質）
+        const PATROL_STALE_HOURS = 24;   // 超過這麼久沒巡到，時間變橘色
+        // 看板色帶／小色塊用的原料顏色（之後換成實際色碼）；對照不到的一律灰色
+        const PATROL_COLOR_HEX = { '米白': '#efe8d8', '桔瓦仔': '#c8742e', '松咖': '#6b4a32', '黑色': '#1a1a1a', '磚紅': '#a0472f' };
+        const PATROL_COLOR_NONE = '#b3b3b3';
         let patrolDirty = false;   // 記錄表有輸入時，其他裝置同步不重畫，避免蓋掉正在填的數字
         let patrolEditId = null;   // 正在修改的那一圈
 
@@ -3469,11 +3494,48 @@
         }
 
         function patrolNum(v) { const n = parseFloat(v); return Number.isFinite(n) ? n : null; }
-        function patrolSlowText(s) {
+        // 週期跟標準比：偏慢（產能流失）回傳橘字、偏快（冷卻可能不夠）回傳藍字；沒標準週期不提醒
+        function patrolCycleFlag(s) {
             const p = (window.appData.products || []).find(x => x.id === s.productId);
             const std = Number(p?.cycleTime), cyc = Number(s.cycle);
-            if (!p || isUnfilled(p) || !(std > 0) || !(cyc > 0) || cyc < std * PATROL_SLOW) return '';
-            return `比標準慢 ${Math.round((cyc - std) * 10) / 10} 秒`;
+            if (!p || isUnfilled(p) || !(std > 0) || !(cyc > 0)) return '';
+            const diff = Math.round(Math.abs(cyc - std) * 10) / 10;
+            if (cyc >= std * PATROL_SLOW) return `<div class="text-xs font-semibold text-amber-700 mt-0.5">⚠ 比標準慢 ${diff} 秒</div>`;
+            if (cyc <= std * PATROL_FAST) return `<div class="text-xs font-semibold text-blue-700 mt-0.5">比標準快 ${diff} 秒・注意品質</div>`;
+            return '';
+        }
+        // 經過多久的白話文字：不到 1 天寫小時，滿 1 天寫天
+        function patrolDurText(ms) {
+            const h = Math.max(0, Math.floor(ms / 3600000));
+            return h < 1 ? '不到 1 小時' : h < 24 ? `${h} 小時` : `${Math.floor(h / 24)} 天`;
+        }
+        // 這台最近一段「連續沒生產」從哪一筆開始（原因中途改變也算同一段，遇到生產中才斷）
+        // checks 要由新到舊；full = 載入的紀錄（近 60 天）裡從頭到尾都沒生產過
+        function patrolStopSince(checks, mid) {
+            let since = null;
+            for (const c of checks) {
+                const s = c.machines?.[mid];
+                if (!s) continue;
+                if (s.status === 'run') return { since, full: false };
+                since = c.at;
+            }
+            return { since, full: true };
+        }
+        // 停機原因 → 卡片顏色：換模中橘、修模紅、其他（人力不足、無單、待料…）灰且調淡
+        function patrolStopStyle(reason) {
+            if (reason === '換模中') return { card: 'border-amber-400 bg-white', pill: 'bg-amber-100 text-amber-800' };
+            if (reason === '修模') return { card: 'border-rose-400 bg-white', pill: 'bg-rose-100 text-rose-800' };
+            return { card: 'border-slate-200 bg-white opacity-80', pill: 'bg-slate-200 text-slate-700' };
+        }
+        // 頂部總覽：運轉中幾台＋各停機原因台數（0 的不顯示）
+        function renderPatrolSummary(ms, latest) {
+            const box = document.getElementById('patrol-summary');
+            const run = ms.filter(m => latest[m.id]?.status === 'run').length;
+            const stops = {};
+            ms.forEach(m => { const s = latest[m.id]; if (s && s.status !== 'run') { const r = s.reason || '其他'; stops[r] = (stops[r] || 0) + 1; } });
+            const order = [...PATROL_REASONS, ...Object.keys(stops).filter(r => !PATROL_REASONS.includes(r))];
+            box.innerHTML = `<span class="px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 font-semibold">運轉中 ${run}/${ms.length}</span>`
+                + order.filter(r => stops[r]).map(r => `<span class="px-3 py-1 rounded-full ${patrolStopStyle(r).pill}">${esc(r)} ${stops[r]}</span>`).join('');
         }
         // 模數防呆：同一個產品，跟上次比少了（計數器歸零？）或多到照週期算不可能（多打一位數？）就回傳提醒文字
         function patrolShotsWarn(code, prev, shots, p, cycle, atIso) {
@@ -3492,27 +3554,44 @@
             document.getElementById('patrol-denied').classList.toggle('hidden', !window.appData.patrolDenied);
             const box = document.getElementById('patrol-board');
             const ms = patrolMachines();
-            if (!ms.length) { box.innerHTML = '<p class="col-span-2 text-sm text-slate-400">尚無機台（請管理者在「1. 產品與模具資料」建立機台清單）</p>'; return; }
+            if (!ms.length) { box.innerHTML = '<p class="col-span-2 text-sm text-slate-400">尚無機台（請管理者在「1. 產品與模具資料」建立機台清單）</p>'; document.getElementById('patrol-summary').innerHTML = ''; return; }
             const latest = patrolLatest();
+            const now = Date.now();
+            const canJump = patrolCanRecord();
+            renderPatrolSummary(ms, latest);
             box.innerHTML = ms.map(m => {
                 const s = latest[m.id];
                 const head = `${esc(m.code)}${m.tonnage ? ` <span class="font-normal text-slate-400 text-xs">(${esc(m.tonnage)}T)</span>` : ''}`;
-                let cls = 'border-slate-200 bg-slate-50', badge = '', body = '<div class="text-xs text-slate-400">尚無紀錄</div>';
+                let cls = 'border-slate-200 bg-slate-50', badge = '', band = '', body = '<div class="text-xs text-slate-400">尚無紀錄</div>';
                 if (s && s.status === 'run') {
-                    const slow = patrolSlowText(s);
-                    cls = slow ? 'border-amber-300 bg-amber-50' : 'border-emerald-300 bg-white';
-                    badge = '<span class="text-[11px] font-semibold text-emerald-700 shrink-0">生產中</span>';
-                    const secs = [s.cycle != null ? `全程 ${esc(s.cycle)} 秒` : '', s.feed != null ? `入料 ${esc(s.feed)} 秒` : ''].filter(Boolean).join('・');
-                    body = `<div class="text-xs text-slate-700">${esc(s.productName || '')}${s.color ? ` / ${esc(s.color)}` : ''}</div>`
-                        + (secs ? `<div class="text-xs text-slate-500">${secs}</div>` : '')
-                        + (slow ? `<div class="text-xs font-semibold text-amber-700">${slow}</div>` : '');
+                    cls = 'border-2 border-emerald-300 bg-white';
+                    badge = '<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 shrink-0">生產中</span>';
+                    const hex = PATROL_COLOR_HEX[s.color] || PATROL_COLOR_NONE;
+                    band = `<div class="h-3.5 -mx-2.5 -mt-2.5 mb-2 border-b border-slate-200" style="background:${hex}"></div>`;
+                    const secs = [s.cycle != null ? `${esc(s.cycle)}s` : '', s.feed != null ? `入料 ${esc(s.feed)}s` : ''].filter(Boolean).join('｜');
+                    body = `<div class="text-xs text-slate-700">${esc(s.productName || '')}</div>`
+                        + (s.color ? `<div class="text-xs text-slate-700 flex items-center gap-1.5 mt-0.5"><span class="inline-block w-3.5 h-3.5 rounded border border-slate-400 shrink-0" style="background:${hex}"></span>${esc(s.color)}</div>` : '')
+                        + (secs ? `<div class="text-xs text-slate-500 mt-0.5 whitespace-nowrap tabular-nums">${secs}</div>` : '')
+                        + patrolCycleFlag(s);
                 } else if (s) {
-                    badge = '<span class="text-[11px] font-semibold text-slate-500 shrink-0">停機</span>';
-                    body = `<div class="text-xs text-slate-600">${esc(s.reason || '')}${s.productName ? `（${esc(s.productName)}）` : ''}</div>`;
+                    const st = patrolStopStyle(s.reason);
+                    cls = `border-2 ${st.card}`;
+                    badge = `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full ${st.pill} shrink-0">${esc(s.reason || '停機')}</span>`;
+                    body = s.productName ? `<div class="text-xs text-slate-600">${s.reason === '換模中' ? '換上' : '掛載'}：${esc(s.productName)}</div>` : '';
+                    const stop = patrolStopSince(window.appData.machineChecks || [], m.id);
+                    if (stop.since) {
+                        const dur = now - new Date(stop.since).getTime();
+                        body += `<div class="text-xs text-slate-500 mt-0.5">${stop.full && dur >= 59 * 86400000 ? '已停 60 天以上' : `已停 ${patrolDurText(dur)}`}</div>`;
+                    }
                 }
                 if (s?.note) body += `<div class="text-[11px] text-slate-500 mt-0.5">${esc(s.note)}</div>`;
-                if (s) body += `<div class="text-[11px] text-slate-400 mt-1">${patrolTime(s.at)}</div>`;
-                return `<div class="border rounded-xl p-2.5 ${cls}"><div class="flex justify-between items-baseline gap-1 text-sm font-bold text-slate-800"><span>${head}</span>${badge}</div>${body}</div>`;
+                if (s) {
+                    const ago = now - new Date(s.at).getTime();
+                    body += ago > PATROL_STALE_HOURS * 3600000
+                        ? `<div class="text-[11px] font-semibold text-amber-600 mt-auto pt-1.5">⚠ ${patrolDurText(ago)}沒巡到</div>`
+                        : `<div class="text-[11px] text-slate-400 mt-auto pt-1.5">${patrolTime(s.at)}</div>`;
+                }
+                return `<div ${canJump ? `onclick="patrolJumpTo('${esc(m.id)}')" ` : ''}class="border rounded-xl p-2.5 overflow-hidden flex flex-col ${canJump ? 'cursor-pointer active:scale-[0.98] transition' : ''} ${cls}">${band}<div class="flex justify-between items-center gap-1 text-sm font-bold text-slate-800 mb-0.5"><span class="whitespace-nowrap">${head}</span>${badge}</div>${body}</div>`;
             }).join('');
         }
 
@@ -3537,10 +3616,13 @@
                 return `<div class="patrol-row border border-slate-200 rounded-xl p-2.5" data-mid="${esc(m.id)}" data-pid="${esc(p?.id || '')}" data-orig-status="${esc(status)}" data-orig-reason="${esc(reason)}" data-inc="${inc ? 1 : 0}">
                     <div class="flex justify-between items-center gap-2">
                         <span class="font-bold text-sm text-slate-800">${esc(m.code)}${m.tonnage ? ` <span class="font-normal text-slate-400 text-xs">(${esc(m.tonnage)}T)</span>` : ''}</span>
+                        <div class="flex items-center gap-1.5">
+                        <button type="button" onclick="patrolKeep(this)" class="pt-keep bg-white border border-slate-300 text-slate-600 rounded-lg px-2 py-1 text-xs whitespace-nowrap">狀態不變</button>
                         <select class="pt-status bg-white border border-slate-300 rounded-lg px-2 py-1 text-sm" onchange="this.closest('.patrol-row').querySelector('.pt-reason').classList.toggle('hidden', this.value !== 'stop')">
                             <option value="run" ${status === 'run' ? 'selected' : ''}>生產中</option>
                             <option value="stop" ${status === 'stop' ? 'selected' : ''}>停機</option>
                         </select>
+                        </div>
                     </div>
                     <select class="pt-reason ${status === 'stop' ? '' : 'hidden'} mt-1.5 ${input}">
                         <option value="">選停機原因</option>${PATROL_REASONS.map(r => `<option ${r === reason ? 'selected' : ''}>${r}</option>`).join('')}
@@ -3573,6 +3655,24 @@
             patrolDirty = true;
         }
 
+        // 點看板卡片：捲到記錄表單同一台那一列，閃一下藍框
+        function patrolJumpTo(mid) {
+            const row = document.querySelector(`#patrol-rows .patrol-row[data-mid="${CSS.escape(mid)}"]`);
+            if (!row) return;
+            row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            row.classList.add('ring-2', 'ring-blue-500', 'bg-blue-50');
+            setTimeout(() => row.classList.remove('ring-2', 'ring-blue-500', 'bg-blue-50'), 2000);
+        }
+        // 「狀態不變」：巡到了但沒東西要改，按一下這台就會照目前的值記一筆；再按一次取消
+        function patrolKeep(btn) {
+            const row = btn.closest('.patrol-row');
+            const on = row.dataset.keep !== '1';
+            row.dataset.keep = on ? '1' : '';
+            btn.textContent = on ? '已確認 ✓' : '狀態不變';
+            btn.classList.toggle('bg-emerald-100', on); btn.classList.toggle('text-emerald-800', on); btn.classList.toggle('border-emerald-400', on);
+            btn.classList.toggle('bg-white', !on); btn.classList.toggle('text-slate-600', !on); btn.classList.toggle('border-slate-300', !on);
+            patrolDirty = true;
+        }
         // 這一列有動過（換產品、顏色、秒數、備註…）就要存；只打搜尋字不算，選了產品才算
         function patrolTouch(e) {
             const row = e.target.closest('.patrol-row');
@@ -3603,7 +3703,7 @@
                 const status = q('.pt-status').value;
                 const reason = status === 'stop' ? q('.pt-reason').value : '';
                 const shotsRaw = q('.pt-shots').value.trim();
-                const touched = shotsRaw !== '' || status !== row.dataset.origStatus || reason !== (status === 'stop' ? row.dataset.origReason : '') || row.dataset.inc === '1' || row.dataset.touched === '1';
+                const touched = shotsRaw !== '' || status !== row.dataset.origStatus || reason !== (status === 'stop' ? row.dataset.origReason : '') || row.dataset.inc === '1' || row.dataset.touched === '1' || row.dataset.keep === '1';
                 if (!touched) continue;
                 const picked = q('.pt-pick').classList.contains('hidden') ? '' : q('.pt-pick select').value;
                 const p = products.find(x => x.id === (picked || row.dataset.pid));
