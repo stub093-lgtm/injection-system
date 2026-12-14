@@ -100,16 +100,24 @@
                 <a href="inventory.html" title="原料庫存" class="need-member bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 h-8 px-2 sm:px-2.5 rounded-lg text-xs font-medium transition flex items-center gap-1.5">
                     <i class="fa-solid fa-warehouse text-amber-400"></i><span>原料<span class="hidden sm:inline">庫存</span></span>
                 </a>
-                <button onclick="exportData()" title="備份下載" class="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 h-8 px-2 sm:px-2.5 rounded-lg text-xs font-medium transition flex items-center gap-1.5">
-                    <i class="fa-solid fa-download text-blue-400"></i><span class="hidden sm:inline">備份下載</span>
-                </button>
-                <button onclick="document.getElementById('import-file-input').click()" title="匯入資料" class="need-admin bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 h-8 px-2 sm:px-2.5 rounded-lg text-xs font-medium transition flex items-center gap-1.5">
-                    <i class="fa-solid fa-upload text-emerald-400"></i><span class="hidden sm:inline">匯入資料</span>
-                </button>
+                <!-- 更多選單：備份下載、匯入資料、登出收在 ⋮ 裡，避免現場誤觸 -->
+                <div id="header-menu-wrap" class="relative">
+                    <button type="button" onclick="toggleHeaderMenu(event)" title="更多" aria-label="更多" class="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 h-8 w-8 rounded-lg text-xs font-medium transition flex items-center justify-center">
+                        <i class="fa-solid fa-ellipsis-vertical"></i>
+                    </button>
+                    <div id="header-menu" class="hidden absolute right-0 top-full mt-1.5 w-40 bg-slate-800 border border-slate-700 rounded-lg shadow-lg py-1 z-40">
+                        <button type="button" onclick="closeHeaderMenu(); exportData()" class="w-full text-left px-3 py-2.5 text-sm text-slate-200 hover:bg-slate-700 flex items-center gap-2">
+                            <i class="fa-solid fa-download text-blue-400 w-4"></i>備份下載
+                        </button>
+                        <button type="button" onclick="closeHeaderMenu(); document.getElementById('import-file-input').click()" class="need-admin w-full text-left px-3 py-2.5 text-sm text-slate-200 hover:bg-slate-700 flex items-center gap-2">
+                            <i class="fa-solid fa-upload text-emerald-400 w-4"></i>匯入資料
+                        </button>
+                        <button type="button" onclick="closeHeaderMenu(); window.api.logout()" class="need-member w-full text-left px-3 py-2.5 text-sm text-rose-400 hover:bg-slate-700 flex items-center gap-2 border-t border-slate-700 mt-1">
+                            <i class="fa-solid fa-right-from-bracket w-4"></i>登出
+                        </button>
+                    </div>
+                </div>
                 <input type="file" id="import-file-input" accept=".json" onchange="importData(event)" class="hidden">
-                <button onclick="window.api.logout()" title="登出" class="need-member bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 h-8 px-2 sm:px-2.5 rounded-lg text-xs font-medium transition flex items-center gap-1.5">
-                    <i class="fa-solid fa-right-from-bracket text-rose-400"></i><span class="hidden sm:inline">登出</span>
-                </button>
             </div>
         </div>
 
@@ -1652,6 +1660,17 @@
     <!-- 介面操作函數 -->
     <script>
         // ===== 共用工具 =====
+        // 頁首 ⋮ 選單：點按鈕開關，點選單外面就關
+        function toggleHeaderMenu(e) {
+            e.stopPropagation();
+            document.getElementById('header-menu').classList.toggle('hidden');
+        }
+        function closeHeaderMenu() {
+            document.getElementById('header-menu').classList.add('hidden');
+        }
+        document.addEventListener('click', e => {
+            if (!e.target.closest('#header-menu-wrap')) closeHeaderMenu();
+        });
         // HTML 跳脫：所有使用者輸入的文字放進 innerHTML 前都要經過這裡，避免 XSS / 引號破版
         function esc(v) {
             return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
