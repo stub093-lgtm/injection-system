@@ -746,7 +746,7 @@
                         <i class="fa-solid fa-pen-to-square text-blue-600"></i>
                         <span id="patrol-form-title">記錄這一圈</span>
                     </h2>
-                    <p class="text-xs text-slate-500 mt-0.5">已自動帶上一次的值，沒變就不用動。有填模數、或改了狀態的機台才會存。</p>
+                    <p class="text-xs text-slate-500 mt-0.5">已自動帶上一次的值。有填模數、改了狀態、或按了「狀態不變」的機台才會存。</p>
                 </div>
                 <div id="patrol-rows" oninput="patrolDirty = true; patrolTouch(event)" onchange="patrolDirty = true; patrolTouch(event)" class="grid grid-cols-1 lg:grid-cols-3 gap-2"></div>
                 <div class="flex gap-2 mt-3">
@@ -3557,6 +3557,7 @@
             if (!ms.length) { box.innerHTML = '<p class="col-span-2 text-sm text-slate-400">尚無機台（請管理者在「1. 產品與模具資料」建立機台清單）</p>'; document.getElementById('patrol-summary').innerHTML = ''; return; }
             const latest = patrolLatest();
             const now = Date.now();
+            const canJump = patrolCanRecord();
             renderPatrolSummary(ms, latest);
             box.innerHTML = ms.map(m => {
                 const s = latest[m.id];
@@ -3590,7 +3591,7 @@
                         ? `<div class="text-[11px] font-semibold text-amber-600 mt-auto pt-1.5">⚠ ${patrolDurText(ago)}沒巡到</div>`
                         : `<div class="text-[11px] text-slate-400 mt-auto pt-1.5">${patrolTime(s.at)}</div>`;
                 }
-                return `<div class="border rounded-xl p-2.5 overflow-hidden flex flex-col ${cls}">${band}<div class="flex justify-between items-center gap-1 text-sm font-bold text-slate-800 mb-0.5"><span class="whitespace-nowrap">${head}</span>${badge}</div>${body}</div>`;
+                return `<div ${canJump ? `onclick="patrolJumpTo('${esc(m.id)}')" ` : ''}class="border rounded-xl p-2.5 overflow-hidden flex flex-col ${canJump ? 'cursor-pointer active:scale-[0.98] transition' : ''} ${cls}">${band}<div class="flex justify-between items-center gap-1 text-sm font-bold text-slate-800 mb-0.5"><span class="whitespace-nowrap">${head}</span>${badge}</div>${body}</div>`;
             }).join('');
         }
 
@@ -3615,10 +3616,13 @@
                 return `<div class="patrol-row border border-slate-200 rounded-xl p-2.5" data-mid="${esc(m.id)}" data-pid="${esc(p?.id || '')}" data-orig-status="${esc(status)}" data-orig-reason="${esc(reason)}" data-inc="${inc ? 1 : 0}">
                     <div class="flex justify-between items-center gap-2">
                         <span class="font-bold text-sm text-slate-800">${esc(m.code)}${m.tonnage ? ` <span class="font-normal text-slate-400 text-xs">(${esc(m.tonnage)}T)</span>` : ''}</span>
+                        <div class="flex items-center gap-1.5">
+                        <button type="button" onclick="patrolKeep(this)" class="pt-keep bg-white border border-slate-300 text-slate-600 rounded-lg px-2 py-1 text-xs whitespace-nowrap">狀態不變</button>
                         <select class="pt-status bg-white border border-slate-300 rounded-lg px-2 py-1 text-sm" onchange="this.closest('.patrol-row').querySelector('.pt-reason').classList.toggle('hidden', this.value !== 'stop')">
                             <option value="run" ${status === 'run' ? 'selected' : ''}>生產中</option>
                             <option value="stop" ${status === 'stop' ? 'selected' : ''}>停機</option>
                         </select>
+                        </div>
                     </div>
                     <select class="pt-reason ${status === 'stop' ? '' : 'hidden'} mt-1.5 ${input}">
                         <option value="">選停機原因</option>${PATROL_REASONS.map(r => `<option ${r === reason ? 'selected' : ''}>${r}</option>`).join('')}
@@ -3651,6 +3655,24 @@
             patrolDirty = true;
         }
 
+        // 點看板卡片：捲到記錄表單同一台那一列，閃一下藍框
+        function patrolJumpTo(mid) {
+            const row = document.querySelector(`#patrol-rows .patrol-row[data-mid="${CSS.escape(mid)}"]`);
+            if (!row) return;
+            row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            row.classList.add('ring-2', 'ring-blue-500', 'bg-blue-50');
+            setTimeout(() => row.classList.remove('ring-2', 'ring-blue-500', 'bg-blue-50'), 2000);
+        }
+        // 「狀態不變」：巡到了但沒東西要改，按一下這台就會照目前的值記一筆；再按一次取消
+        function patrolKeep(btn) {
+            const row = btn.closest('.patrol-row');
+            const on = row.dataset.keep !== '1';
+            row.dataset.keep = on ? '1' : '';
+            btn.textContent = on ? '已確認 ✓' : '狀態不變';
+            btn.classList.toggle('bg-emerald-100', on); btn.classList.toggle('text-emerald-800', on); btn.classList.toggle('border-emerald-400', on);
+            btn.classList.toggle('bg-white', !on); btn.classList.toggle('text-slate-600', !on); btn.classList.toggle('border-slate-300', !on);
+            patrolDirty = true;
+        }
         // 這一列有動過（換產品、顏色、秒數、備註…）就要存；只打搜尋字不算，選了產品才算
         function patrolTouch(e) {
             const row = e.target.closest('.patrol-row');
@@ -3681,7 +3703,7 @@
                 const status = q('.pt-status').value;
                 const reason = status === 'stop' ? q('.pt-reason').value : '';
                 const shotsRaw = q('.pt-shots').value.trim();
-                const touched = shotsRaw !== '' || status !== row.dataset.origStatus || reason !== (status === 'stop' ? row.dataset.origReason : '') || row.dataset.inc === '1' || row.dataset.touched === '1';
+                const touched = shotsRaw !== '' || status !== row.dataset.origStatus || reason !== (status === 'stop' ? row.dataset.origReason : '') || row.dataset.inc === '1' || row.dataset.touched === '1' || row.dataset.keep === '1';
                 if (!touched) continue;
                 const picked = q('.pt-pick').classList.contains('hidden') ? '' : q('.pt-pick select').value;
                 const p = products.find(x => x.id === (picked || row.dataset.pid));
