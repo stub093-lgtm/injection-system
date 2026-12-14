@@ -3504,6 +3504,23 @@
             if (cyc <= std * PATROL_FAST) return `<div class="text-xs font-semibold text-blue-700 mt-0.5">比標準快 ${diff} 秒・注意品質</div>`;
             return '';
         }
+        // 經過多久的白話文字：不到 1 天寫小時，滿 1 天寫天
+        function patrolDurText(ms) {
+            const h = Math.max(0, Math.floor(ms / 3600000));
+            return h < 1 ? '不到 1 小時' : h < 24 ? `${h} 小時` : `${Math.floor(h / 24)} 天`;
+        }
+        // 這台最近一段「連續沒生產」從哪一筆開始（原因中途改變也算同一段，遇到生產中才斷）
+        // checks 要由新到舊；full = 載入的紀錄（近 60 天）裡從頭到尾都沒生產過
+        function patrolStopSince(checks, mid) {
+            let since = null;
+            for (const c of checks) {
+                const s = c.machines?.[mid];
+                if (!s) continue;
+                if (s.status === 'run') return { since, full: false };
+                since = c.at;
+            }
+            return { since, full: true };
+        }
         // 停機原因 → 卡片顏色：換模中橘、修模紅、其他（人力不足、無單、待料…）灰且調淡
         function patrolStopStyle(reason) {
             if (reason === '換模中') return { card: 'border-amber-400 bg-white', pill: 'bg-amber-100 text-amber-800' };
@@ -3539,6 +3556,7 @@
             const ms = patrolMachines();
             if (!ms.length) { box.innerHTML = '<p class="col-span-2 text-sm text-slate-400">尚無機台（請管理者在「1. 產品與模具資料」建立機台清單）</p>'; document.getElementById('patrol-summary').innerHTML = ''; return; }
             const latest = patrolLatest();
+            const now = Date.now();
             renderPatrolSummary(ms, latest);
             box.innerHTML = ms.map(m => {
                 const s = latest[m.id];
@@ -3559,9 +3577,19 @@
                     cls = `border-2 ${st.card}`;
                     badge = `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full ${st.pill} shrink-0">${esc(s.reason || '停機')}</span>`;
                     body = s.productName ? `<div class="text-xs text-slate-600">${s.reason === '換模中' ? '換上' : '掛載'}：${esc(s.productName)}</div>` : '';
+                    const stop = patrolStopSince(window.appData.machineChecks || [], m.id);
+                    if (stop.since) {
+                        const dur = now - new Date(stop.since).getTime();
+                        body += `<div class="text-xs text-slate-500 mt-0.5">${stop.full && dur >= 59 * 86400000 ? '已停 60 天以上' : `已停 ${patrolDurText(dur)}`}</div>`;
+                    }
                 }
                 if (s?.note) body += `<div class="text-[11px] text-slate-500 mt-0.5">${esc(s.note)}</div>`;
-                if (s) body += `<div class="text-[11px] text-slate-400 mt-auto pt-1.5">${patrolTime(s.at)}</div>`;
+                if (s) {
+                    const ago = now - new Date(s.at).getTime();
+                    body += ago > PATROL_STALE_HOURS * 3600000
+                        ? `<div class="text-[11px] font-semibold text-amber-600 mt-auto pt-1.5">⚠ ${patrolDurText(ago)}沒巡到</div>`
+                        : `<div class="text-[11px] text-slate-400 mt-auto pt-1.5">${patrolTime(s.at)}</div>`;
+                }
                 return `<div class="border rounded-xl p-2.5 overflow-hidden flex flex-col ${cls}">${band}<div class="flex justify-between items-center gap-1 text-sm font-bold text-slate-800 mb-0.5"><span class="whitespace-nowrap">${head}</span>${badge}</div>${body}</div>`;
             }).join('');
         }
