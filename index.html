@@ -3876,8 +3876,8 @@
                 const list = Object.values(c.machines || {});
                 const summary = list.map(s => `${esc(s.code)} ${s.status === 'stop' ? `停機（${esc(s.reason || '')}）` : `${esc(s.productName || '')}${s.color ? '/' + esc(s.color) : ''}${s.shots != null ? ` 模數 ${esc(s.shots)}` : ''}`}`).join('、');
                 const canFix = patrolCanRecord() && recent.includes(c.id) && (isAdmin || (c.by && c.by === me));
-                const btns = (canFix ? `<button onclick="editPatrol('${jsArg(c.id)}')" class="text-xs text-blue-600 px-2 py-1"><i class="fa-solid fa-pen mr-1"></i>修改</button>` : '')
-                    + (isAdmin ? `<button onclick="deletePatrol('${jsArg(c.id)}')" class="text-xs text-slate-400 hover:text-rose-600 px-2 py-1"><i class="fa-solid fa-trash-can mr-1"></i>刪除</button>` : '');
+                const btns = (canFix ? `<button onclick="editPatrol('${esc(c.id)}')" class="text-xs text-blue-600 px-2 py-1"><i class="fa-solid fa-pen mr-1"></i>修改</button>` : '')
+                    + (isAdmin ? `<button onclick="deletePatrol('${esc(c.id)}')" class="text-xs text-slate-400 hover:text-rose-600 px-2 py-1"><i class="fa-solid fa-trash-can mr-1"></i>刪除</button>` : '');
                 return `<div class="p-3 text-sm">
                     <div class="flex justify-between gap-2"><span class="font-semibold text-slate-800">${patrolTime(c.at)} ${c.kind === 'change' ? '換模' : '巡機'}・${list.length} 台</span><span class="text-xs text-slate-400">${esc(c.byName || c.by || '')}</span></div>
                     <div class="text-xs text-slate-500 mt-0.5">${summary}</div>
