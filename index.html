@@ -3495,10 +3495,10 @@
 
         function patrolNum(v) { const n = parseFloat(v); return Number.isFinite(n) ? n : null; }
         // 週期跟標準比：偏慢（產能流失）回傳橘字、偏快（冷卻可能不夠）回傳藍字；沒標準週期不提醒
-        function patrolCycleFlag(s) {
+        function patrolCycleFlag(s, mid) {
             const p = (window.appData.products || []).find(x => x.id === s.productId);
-            const std = Number(p?.cycleTime), cyc = Number(s.cycle);
-            if (!p || isUnfilled(p) || !(std > 0) || !(cyc > 0)) return '';
+            const std = Number(p ? machineCycle(p, mid) : 0), cyc = Number(s.cycle);   // 這台有機台版本就跟版本週期比
+            if (!p || isUnfilled({ cycleTime: std }) || !(std > 0) || !(cyc > 0)) return '';
             const diff = Math.round(Math.abs(cyc - std) * 10) / 10;
             if (cyc >= std * PATROL_SLOW) return `<div class="text-xs font-semibold text-amber-700 mt-0.5">⚠ 比標準慢 ${diff} 秒</div>`;
             if (cyc <= std * PATROL_FAST) return `<div class="text-xs font-semibold text-blue-700 mt-0.5">比標準快 ${diff} 秒・注意品質</div>`;
@@ -3572,7 +3572,7 @@
                     body = `<div class="text-xs text-slate-700">${esc(s.productName || '')}</div>`
                         + (s.color ? `<div class="text-xs text-slate-700 flex items-center gap-1.5 mt-0.5"><span class="inline-block w-3.5 h-3.5 rounded border border-slate-400 shrink-0" style="background:${hex}"></span>${esc(s.color)}</div>` : '')
                         + (secs ? `<div class="text-xs text-slate-500 mt-0.5 whitespace-nowrap tabular-nums">${secs}</div>` : '')
-                        + patrolCycleFlag(s);
+                        + patrolCycleFlag(s, m.id);
                 } else if (s) {
                     const st = patrolStopStyle(s.reason);
                     cls = `border-2 ${st.card}`;
@@ -3612,7 +3612,8 @@
                 const p = products.find(x => x.id === s.productId);
                 const status = s.status || 'run', reason = s.reason || '';
                 const shotsHint = !inc && latest[m.id]?.shots != null ? `上次 ${latest[m.id].shots}` : '計數器讀數';
-                const cycleHint = p && !isUnfilled(p) ? `標準 ${p.cycleTime}` : '';
+                const stdCt = p ? machineCycle(p, m.id) : 0;
+                const cycleHint = p && !isUnfilled({ cycleTime: stdCt }) ? `標準 ${stdCt}` : '';
                 return `<div class="patrol-row border border-slate-200 rounded-xl p-2.5" data-mid="${esc(m.id)}" data-pid="${esc(p?.id || '')}" data-orig-status="${esc(status)}" data-orig-reason="${esc(reason)}" data-inc="${inc ? 1 : 0}">
                     <div class="flex justify-between items-center gap-2">
                         <span class="font-bold text-sm text-slate-800">${esc(m.code)}${m.tonnage ? ` <span class="font-normal text-slate-400 text-xs">(${esc(m.tonnage)}T)</span>` : ''}</span>
@@ -3733,16 +3734,21 @@
             if (!p) return;
             const ct = parseFloat(row.querySelector('.pt-cycle').value);
             if (!(ct > 0) || isUnfilled({ cycleTime: ct })) { showToast('先在全程秒數填這次量到的秒數（不可填 999）'); return; }
-            if (!confirm(`確定把 ${machineCode(mid)} 標準週期設為 ${ct} 秒？（目前未填）`)) return;
             const sops = window.appData.sops || {};
             const verKey = sopKey(p.id, mid);
+            const main = sops[p.id] || {};
+            const otherMain = !sops[verKey] && main.machineId && main.machineId !== mid;   // 主條件標的是別台
+            if (!confirm(`確定把 ${machineCode(mid)} 標準週期設為 ${ct} 秒？（目前未填）`
+                + (otherMain ? `\n主條件標的是 ${machineCode(main.machineId)}，這次是在 ${machineCode(mid)} 量的` : ''))) return;
             if (sops[verKey]) {
                 window.api.saveSop(verKey, { ...sops[verKey], cycleTime: ct });
                 patrolRefreshMissing(row, null, ct);
             } else {
                 window.api.saveProduct({ ...p, cycleTime: ct });
-                const main = sops[p.id] || {};
-                window.api.saveSop(p.id, { ...DEFAULT_SOP, ...main, machineId: main.machineId || mid });   // 同時留一筆成型條件修改紀錄
+                const sop = { ...DEFAULT_SOP, ...main, machineId: main.machineId || mid };
+                // 主條件標別台：備註最後加一行，記下是在哪台量的
+                if (otherMain) sop.notes = (main.notes ? main.notes + '\n' : '') + `${todayLocal()} 巡檢在 ${machineCode(mid)} 量到週期 ${ct} 秒`;
+                window.api.saveSop(p.id, sop);   // 同時留一筆成型條件修改紀錄
                 patrolRefreshMissing(row, { cycleTime: ct });
             }
             showToast(`${machineCode(mid)} 標準週期已設為 ${ct} 秒`);
