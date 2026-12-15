@@ -340,6 +340,7 @@
                         <i class="fa-solid fa-cloud-arrow-up"></i>
                         <span>儲存成型條件</span>
                     </button>
+                    <span id="save-state-sop" class="text-xs"></span>
                     <button onclick="openSopHistory()" class="need-member bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 px-4 py-2.5 rounded-xl font-medium text-sm shadow-sm transition flex items-center space-x-2">
                         <i class="fa-solid fa-clock-rotate-left"></i>
                         <span>修改紀錄</span>
@@ -650,6 +651,7 @@
                         </button>
                     </div>
                 </form>
+                <p id="save-state-log" class="text-xs mt-2 text-right"></p>
             </div>
 
             <!-- 紀錄清單 -->
@@ -748,13 +750,14 @@
                     </h2>
                     <p class="text-xs text-slate-500 mt-0.5">已自動帶上一次的值。有填模數、改了狀態、或按了「狀態不變」的機台才會存。</p>
                 </div>
-                <div id="patrol-rows" oninput="patrolDirty = true; patrolTouch(event)" onchange="patrolDirty = true; patrolTouch(event)" class="grid grid-cols-1 lg:grid-cols-3 gap-2"></div>
+                <div id="patrol-rows" oninput="patrolTouch(event)" onchange="patrolTouch(event)" class="grid grid-cols-1 lg:grid-cols-3 gap-2"></div>
                 <div class="flex gap-2 mt-3">
                     <button type="button" id="patrol-cancel-edit" onclick="cancelPatrolEdit()" class="hidden flex-1 bg-white border border-slate-300 text-slate-600 font-medium py-2.5 rounded-xl text-sm">取消修改</button>
                     <button type="button" onclick="savePatrolRound()" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-medium py-2.5 rounded-xl text-sm shadow-sm transition flex items-center justify-center gap-1.5">
                         <i class="fa-solid fa-floppy-disk"></i><span>儲存這一圈</span>
                     </button>
                 </div>
+                <p id="save-state-patrol" class="text-xs mt-1.5 text-right"></p>
             </div>
 
             <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 overflow-hidden">
@@ -1120,7 +1123,8 @@
                     </div>
                 </div>
 
-                <div class="flex justify-end space-x-2 pt-3 border-t border-slate-100">
+                <div class="flex justify-end items-center space-x-2 pt-3 border-t border-slate-100">
+                    <span id="save-state-product" class="text-xs mr-auto"></span>
                     <button type="button" onclick="closeProductModal()" class="px-4 py-2 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100 transition">取消</button>
                     <button type="submit" class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-xl text-sm font-medium shadow-sm transition">儲存產品並同步雲端</button>
                 </div>
@@ -1394,7 +1398,7 @@
             },
 
             // 產品
-            saveProduct(p) { bg(fs.setDoc(fs.doc(db, 'products', p.id), { ...stripId(p), ...stamp() })); },
+            saveProduct(p) { const w = fs.setDoc(fs.doc(db, 'products', p.id), { ...stripId(p), ...stamp() }); bg(w); return w; },
             // 批次寫入產品；新產品同時建一份預設 SOP。每批最多 400 筆操作
             saveProductsBatch(products, newSopIds) {
                 const ops = products.map(p => b => b.set(fs.doc(db, 'products', p.id), { ...stripId(p), ...stamp() }));
@@ -1458,7 +1462,7 @@
                 const batch = fs.writeBatch(db);
                 batch.set(fs.doc(db, 'sops', productId), data);
                 batch.set(fs.doc(fs.collection(db, 'sops', productId, 'history')), data);
-                bg(batch.commit());
+                const w = batch.commit(); bg(w); return w;
             },
             // 刪除機台版本（只限管理者；修改紀錄 history 留著）
             deleteSop(key) { bg(fs.deleteDoc(fs.doc(db, 'sops', key))); },
@@ -1482,11 +1486,11 @@
             },
 
             // 產程紀錄
-            addLog(log) { bg(fs.setDoc(fs.doc(db, 'logs', log.id), stripId(log))); },
+            addLog(log) { const w = fs.setDoc(fs.doc(db, 'logs', log.id), stripId(log)); bg(w); return w; },
             deleteLog(id) { bg(fs.deleteDoc(fs.doc(db, 'logs', id))); },
 
             // 機台巡檢（一圈一筆，換模也存成只含一台的一筆）
-            saveMachineCheck(chk) { bg(fs.setDoc(fs.doc(db, 'machineChecks', chk.id), { ...stripId(chk), ...stamp() })); },
+            saveMachineCheck(chk) { const w = fs.setDoc(fs.doc(db, 'machineChecks', chk.id), { ...stripId(chk), ...stamp() }); bg(w); return w; },
             deleteMachineCheck(id) { bg(fs.deleteDoc(fs.doc(db, 'machineChecks', id))); },
 
             // 匯入備份（整份覆蓋）
@@ -1740,7 +1744,30 @@
         let sopMachineId = null;      // 正在看哪一份：'' 主條件、機台id 機台版本、null 還沒選（有機台版本的產品）
         let sopPending = null;        // 剛新增、雲端還沒回傳的機台版本 { key, data }
         document.addEventListener('DOMContentLoaded', () => {
-            document.getElementById('printable-sop-card').addEventListener('input', () => { sopDirty = true; });
+            document.getElementById('printable-sop-card').addEventListener('input', () => { sopDirty = true; showSaveState('save-state-sop', 'dirty'); });
+            document.getElementById('log-form').addEventListener('input', () => { logDirty = true; showSaveState('save-state-log', 'dirty'); });
+            document.getElementById('product-form').addEventListener('input', () => { productDirty = true; showSaveState('save-state-product', 'dirty'); });
+        });
+
+        // ==================== 存檔狀態與離開提醒 ====================
+        // 儲存按鈕旁的狀態字：saved 綠字「已儲存 12:30」（一直留著）、dirty 橘字「尚未儲存」、error 紅字、'' 清掉
+        // 「已儲存」＝已存在這台手機（沒網路會先存本機，連上再同步）；雲端拒收才變紅字
+        let logDirty = false, productDirty = false;
+        function showSaveState(id, state) {
+            const el = document.getElementById(id);
+            if (!el) return;
+            const t = new Date(), hm = `${t.getHours()}:${String(t.getMinutes()).padStart(2, '0')}`;
+            el.textContent = { saved: `已儲存 ${hm}`, dirty: '尚未儲存', error: '存檔失敗，請再存一次' }[state] || '';
+            el.classList.remove('text-emerald-600', 'text-amber-600', 'text-red-600', 'font-semibold');
+            if (state) el.classList.add('font-semibold', { saved: 'text-emerald-600', dirty: 'text-amber-600', error: 'text-red-600' }[state]);
+        }
+        // 存檔：先標已儲存，雲端拒收再改紅字
+        function trackSave(id, write) {
+            showSaveState(id, 'saved');
+            if (write && write.catch) write.catch(() => showSaveState(id, 'error'));
+        }
+        window.addEventListener('beforeunload', e => {
+            if (sopDirty || logDirty || productDirty || patrolDirty) { e.preventDefault(); e.returnValue = ''; }
         });
 
         function showToast(message) {
@@ -1753,6 +1780,10 @@
         }
 
         function switchTab(tabId) {
+            // 目前分頁有沒存的修改，先問
+            const cur = document.querySelector('.tab-content:not(.hidden)')?.id;
+            const dirty = { 'tab-sop': sopDirty, 'tab-logs': logDirty, 'tab-patrol': patrolDirty };
+            if (cur && cur !== tabId && dirty[cur] && !confirm('還沒儲存，確定要離開？')) return;
             document.querySelectorAll('.tab-content').forEach(el => el.classList.add('hidden'));
             document.getElementById(tabId).classList.remove('hidden');
 
@@ -1985,6 +2016,8 @@
         function openProductModal(productId = null) {
             const modal = document.getElementById('product-modal');
             const title = document.getElementById('modal-title');
+            productDirty = false;
+            showSaveState('save-state-product', '');
             if (productId) {
                 const p = window.appData.products.find(x => x.id === productId);
                 if (!p) return;
@@ -2019,6 +2052,8 @@
         }
 
         function closeProductModal() {
+            if (productDirty && !confirm('還沒儲存，確定要離開？')) return;
+            productDirty = false;
             document.getElementById('product-modal').classList.add('hidden');
         }
 
@@ -2070,7 +2105,8 @@
 
             // 保留這個表單沒有的欄位（例如備貨頁寫入的資料），不要整筆蓋掉
             const old = window.appData.products.find(p => p.id === id) || {};
-            window.api.saveProduct({ ...old, ...product });
+            trackSave('save-state-product', window.api.saveProduct({ ...old, ...product }));
+            productDirty = false;
             if (!editId && !window.appData.sops[id]) {
                 window.api.saveSop(id, { ...DEFAULT_SOP });
             }
@@ -2299,7 +2335,7 @@
                 }
             }
             sopDirty = false;
-            if (sel.value !== sopLoadedProductId) { sopMachineId = null; sopPending = null; }
+            if (sel.value !== sopLoadedProductId) { sopMachineId = null; sopPending = null; showSaveState('save-state-sop', ''); }
             loadSopForSelectedProduct();
         }
 
@@ -2417,7 +2453,7 @@
             }
 
             sopDirty = false;
-            window.api.saveSop(sopKey(prodId, sopMachineId), sop);
+            trackSave('save-state-sop', window.api.saveSop(sopKey(prodId, sopMachineId), sop));
             showToast('成型條件已儲存（已留存一筆修改紀錄）');
         }
 
@@ -2569,6 +2605,7 @@
             if (mid === sopMachineId) return;
             if (sopDirty && !confirm('目前的成型條件尚未儲存，切換機台會放棄修改，確定嗎？')) return;
             sopDirty = false;
+            showSaveState('save-state-sop', '');
             sopMachineId = mid;
             loadSopForSelectedProduct();
         }
@@ -2685,7 +2722,8 @@
                 createdBy: window.currentUser?.email || ''
             };
 
-            window.api.addLog(newLog);
+            trackSave('save-state-log', window.api.addLog(newLog));
+            logDirty = false;
             // 換模紀錄的時間是「現在」，補登前幾天的下模如果也寫，會把巡檢看板和模數算錯，所以只有下模日期是今天才寫
             const isToday = newLog.date === todayLocal();
             if (isToday) recordMoldChange(machine, document.getElementById('log-next-select').value, colorPickValue(document.getElementById('log-next-color')), newLog.id);
@@ -3679,6 +3717,8 @@
         function patrolTouch(e) {
             const row = e.target.closest('.patrol-row');
             if (!row || e.target.closest('.pt-missing')) return;   // 補產品資料的欄位不算這一圈有動過
+            patrolDirty = true;
+            showSaveState('save-state-patrol', 'dirty');
             if (e.target.type !== 'search') row.dataset.touched = '1';
             if (e.target.closest('.pt-pick')) patrolRefreshMissing(row);   // 換了產品，缺資料提醒跟著換
         }
@@ -3800,7 +3840,7 @@
                 id: 'chk_' + Date.now(), kind: 'round', at: atIso,
                 by: window.currentUser?.email || '', byName: window.currentUser?.name || '', machines
             };
-            window.api.saveMachineCheck(chk);
+            trackSave('save-state-patrol', window.api.saveMachineCheck(chk));
             patrolEditId = null;
             patrolDirty = false;
             showToast(editing ? '巡機紀錄已修改' : `已記錄 ${n} 台機`);
@@ -3848,6 +3888,7 @@
         function cancelPatrolEdit() {
             patrolEditId = null;
             patrolDirty = false;
+            showSaveState('save-state-patrol', '');
             renderPatrolForm();
         }
         function deletePatrol(id) {
