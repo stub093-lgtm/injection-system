@@ -1447,7 +1447,8 @@
                         });
                         if (Object.keys(upd).length) ops.push({ type: 'update', ref: d.ref, data: upd });
                     });
-                } catch (e) { console.warn(e); prepOk = false; }
+                } catch (e) { console.warn(e); throw new Error('prep-read'); }   // 讀不到備貨單就整個不做，免得刪了佔位產品、備貨單還指著它
+                if (ops.length > 400) throw new Error('too-many');   // 400 筆以內＝一個 batch，全部成功或全部不改
                 await commitInChunks(ops);
                 return { merged: remap.size, logCount, prepCount, prepOk };
             },
@@ -2156,6 +2157,7 @@
         async function saveMerge() {
             const pairs = mergePairs(), btn = document.getElementById('merge-save-btn');
             if (!pairs.length) return;
+            if (!navigator.onLine) { showToast('目前離線，合併產品需要網路連線'); return; }
             btn.disabled = true; btn.textContent = '合併中…';
             try {
                 const r = await window.api.mergeProducts(pairs.map(p => ({ keepId: p.keep.id, removeId: p.remove.id })));
@@ -2164,7 +2166,9 @@
                     + (r.prepOk ? '' : '（讀不到備貨單，備貨單沒有改）'));
             } catch (e) {
                 console.warn(e);
-                showToast('合併失敗，什麼都沒有改，請確認網路後再試');
+                showToast(e.message === 'too-many' ? '這次要改的紀錄超過 400 筆，請少選幾組、分次合併（什麼都沒有改）'
+                    : e.message === 'prep-read' ? '讀不到備貨單，合併取消（什麼都沒有改），請確認網路後再試'
+                    : '合併失敗，什麼都沒有改，請確認網路後再試');
                 updateMergeBtn();
             }
         }
@@ -3371,6 +3375,7 @@
             const text = document.getElementById('remap-btn-' + i).dataset.text;
             const m = window.appData.machines.find(x => x.id === document.getElementById('remap-' + i).value);
             if (!m) { showToast('請先選擇機台'); return; }
+            if (!navigator.onLine) { showToast('目前離線，整理紀錄需要網路連線'); return; }
             if (!confirm(`把「${text}」的紀錄全部改成 ${m.code}？`)) return;
             try {
                 const n = await window.api.remapLogs(text === '(空白)' ? '' : text, m);
