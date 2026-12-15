@@ -3629,6 +3629,7 @@
                     </select>
                     <div class="text-xs text-slate-600 mt-1.5">產品：<span class="font-medium">${p ? esc(p.name) : '<span class="text-slate-400">未指定</span>'}</span>
                         <button type="button" onclick="patrolPickProduct(${i})" class="text-blue-600 underline ml-1">換產品</button></div>
+                    <div class="pt-missing">${patrolMissingHtml(m.id, p)}</div>
                     <div class="pt-pick hidden mt-1">
                         <input type="search" id="pt-search-${i}" oninput="onProductSearch('pt-prod-${i}')" placeholder="打品名幾個字搜尋" autocomplete="off" class="${input} mb-1">
                         <select id="pt-prod-${i}" class="${input}"></select>
@@ -3636,7 +3637,7 @@
                     <div class="grid grid-cols-2 gap-1.5 mt-1.5">
                         <label class="text-[11px] text-blue-700 font-semibold">模數<input type="number" inputmode="numeric" min="0" class="pt-shots ${input} border-blue-300" value="${inc && s.shots != null ? esc(s.shots) : ''}" placeholder="${esc(shotsHint)}"></label>
                         <div class="pt-color text-[11px] text-slate-500">顏色${colorPickHtml(s.color || '', input)}</div>
-                        <label class="text-[11px] text-slate-500">全程秒數<input type="number" inputmode="decimal" step="0.1" min="0" class="pt-cycle ${input}" value="${s.cycle != null ? esc(s.cycle) : ''}" placeholder="${esc(cycleHint)}"></label>
+                        <label class="text-[11px] text-slate-500">全程秒數<input type="number" inputmode="decimal" step="0.1" min="0" class="pt-cycle ${input}" value="${s.cycle != null ? esc(s.cycle) : ''}" placeholder="${esc(cycleHint)}"><button type="button" onclick="patrolSetStdCycle(this)" class="pt-setstd ${p && patrolMissing(m.id, p).cycle ? '' : 'hidden'} mt-1 w-full bg-white border border-red-300 text-red-600 rounded-lg px-2 py-1 text-xs font-semibold">用這次當標準週期</button></label>
                         <label class="text-[11px] text-slate-500">入料秒數<input type="number" inputmode="decimal" step="0.1" min="0" class="pt-feed ${input}" value="${s.feed != null ? esc(s.feed) : ''}"></label>
                     </div>
                     <input type="text" class="pt-note mt-1.5 ${input}" value="${inc ? esc(s.note || '') : ''}" placeholder="備註（條件差很多、異常寫這裡）">
@@ -3676,7 +3677,75 @@
         // 這一列有動過（換產品、顏色、秒數、備註…）就要存；只打搜尋字不算，選了產品才算
         function patrolTouch(e) {
             const row = e.target.closest('.patrol-row');
-            if (row && e.target.type !== 'search') row.dataset.touched = '1';
+            if (!row || e.target.closest('.pt-missing')) return;   // 補產品資料的欄位不算這一圈有動過
+            if (e.target.type !== 'search') row.dataset.touched = '1';
+            if (e.target.closest('.pt-pick')) patrolRefreshMissing(row);   // 換了產品，缺資料提醒跟著換
+        }
+
+        // ==================== 巡檢補產品資料 ====================
+        // 缺週期＝這台的標準週期（有機台版本用版本的，沒有用產品的）是 999 或空白；缺單件重＝單件重 ≤1g 或空白
+        // 補的是產品資料／成型條件，不是巡檢紀錄
+        function patrolMissing(mid, p, ctOverride) {
+            const ct = ctOverride ?? machineCycle(p, mid);
+            return { cycle: !(Number(ct) > 0) || isUnfilled({ cycleTime: ct }), weight: !(Number(p.partWeight) > 1) };
+        }
+        function patrolMissingHtml(mid, p, ctOverride) {
+            if (!p) return '';
+            const miss = patrolMissing(mid, p, ctOverride);
+            const items = [miss.cycle ? '週期' : '', miss.weight ? '單件重' : ''].filter(Boolean);
+            if (!items.length) return '';
+            return `<div class="text-xs font-semibold text-red-600 mt-1">缺：${items.join('、')}</div>`
+                + (miss.weight ? `<div class="flex items-center gap-1.5 mt-1">
+                        <input type="number" inputmode="decimal" step="0.1" min="0" class="pt-fix-weight w-28 bg-slate-50 border border-red-300 rounded-lg px-2 py-1.5 text-sm outline-none" placeholder="單件重 g">
+                        <button type="button" onclick="patrolSaveWeight(this)" class="bg-red-600 text-white rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap">存單件重</button>
+                    </div>` : '');
+        }
+        // 這一列目前選的產品（有展開換產品就用新選的）
+        function patrolRowProduct(row) {
+            const pick = row.querySelector('.pt-pick');
+            const id = (!pick.classList.contains('hidden') && pick.querySelector('select').value) || row.dataset.pid;
+            return (window.appData.products || []).find(x => x.id === id);
+        }
+        // 重畫這一列的缺資料提醒（存完雲端資料還沒回來前，用剛存的值 patch 蓋過去）
+        function patrolRefreshMissing(row, patch, ctOverride) {
+            const p0 = patrolRowProduct(row);
+            const p = p0 && patch ? { ...p0, ...patch } : p0;
+            row.querySelector('.pt-missing').innerHTML = patrolMissingHtml(row.dataset.mid, p, ctOverride);
+            row.querySelector('.pt-setstd').classList.toggle('hidden', !(p && patrolMissing(row.dataset.mid, p, ctOverride).cycle));
+        }
+        function patrolSaveWeight(btn) {
+            if (!patrolCanRecord()) { showToast('只有管理者、技術員可以補產品資料'); return; }
+            const row = btn.closest('.patrol-row');
+            const p = patrolRowProduct(row);
+            if (!p) return;
+            const w = parseFloat(row.querySelector('.pt-fix-weight').value);
+            if (!(w > 1)) { showToast('單件重要填大於 1 的克數'); return; }
+            window.api.saveProduct({ ...p, partWeight: w });
+            showToast(`${p.name} 單件重已存為 ${w}g`);
+            patrolRefreshMissing(row, { partWeight: w });
+        }
+        // 「用這次當標準週期」：有這台的機台版本就只改那一份；沒有就改產品週期，主條件沒標機台的話標成這台（記下是在哪台量的）
+        function patrolSetStdCycle(btn) {
+            if (!patrolCanRecord()) { showToast('只有管理者、技術員可以補產品資料'); return; }
+            const row = btn.closest('.patrol-row');
+            const p = patrolRowProduct(row);
+            const mid = row.dataset.mid;
+            if (!p) return;
+            const ct = parseFloat(row.querySelector('.pt-cycle').value);
+            if (!(ct > 0) || isUnfilled({ cycleTime: ct })) { showToast('先在全程秒數填這次量到的秒數（不可填 999）'); return; }
+            if (!confirm(`確定把 ${machineCode(mid)} 標準週期設為 ${ct} 秒？（目前未填）`)) return;
+            const sops = window.appData.sops || {};
+            const verKey = sopKey(p.id, mid);
+            if (sops[verKey]) {
+                window.api.saveSop(verKey, { ...sops[verKey], cycleTime: ct });
+                patrolRefreshMissing(row, null, ct);
+            } else {
+                window.api.saveProduct({ ...p, cycleTime: ct });
+                const main = sops[p.id] || {};
+                window.api.saveSop(p.id, { ...DEFAULT_SOP, ...main, machineId: main.machineId || mid });   // 同時留一筆成型條件修改紀錄
+                patrolRefreshMissing(row, { cycleTime: ct });
+            }
+            showToast(`${machineCode(mid)} 標準週期已設為 ${ct} 秒`);
         }
 
         function patrolMachineState(p, extra) {
