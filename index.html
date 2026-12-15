@@ -1681,6 +1681,8 @@
         function esc(v) {
             return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
         }
+        // 放進 onclick="fn('…')" 的參數：esc 的 &#39; 在屬性裡會被解回單引號，所以先跳脫成 \'（例：email 可以含單引號）
+        function jsArg(v) { return esc(String(v ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'")); }
         // 本地日期 (YYYY-MM-DD)。toISOString() 是 UTC，在台灣 00:00~08:00 會變成前一天
         function todayLocal() {
             const d = new Date();
@@ -1775,7 +1777,8 @@
             const toast = document.getElementById('toast-msg');
             document.getElementById('toast-text').textContent = message;
             toast.classList.remove('opacity-0');
-            setTimeout(() => {
+            clearTimeout(showToast.timer);
+            showToast.timer = setTimeout(() => {
                 toast.classList.add('opacity-0');
             }, 2600);
         }
@@ -1889,13 +1892,13 @@
                     </td>
                     <td class="py-3.5 px-4 text-right font-bold text-emerald-700">${hourlyOutput.toLocaleString()} pcs</td>
                     <td class="py-3.5 px-4 text-center space-x-1">
-                        <button onclick="viewProductSop('${esc(p.id)}')" title="查看/編輯成型條件" class="text-indigo-600 hover:bg-indigo-50 p-1.5 rounded-lg transition">
+                        <button onclick="viewProductSop('${jsArg(p.id)}')" title="查看/編輯成型條件" class="text-indigo-600 hover:bg-indigo-50 p-1.5 rounded-lg transition">
                             <i class="fa-solid fa-sliders"></i>
                         </button>
-                        <button onclick="openProductModal('${esc(p.id)}')" title="編輯規格" class="need-editor text-blue-600 hover:bg-blue-50 p-1.5 rounded-lg transition">
+                        <button onclick="openProductModal('${jsArg(p.id)}')" title="編輯規格" class="need-editor text-blue-600 hover:bg-blue-50 p-1.5 rounded-lg transition">
                             <i class="fa-solid fa-pen"></i>
                         </button>
-                        <button onclick="deleteProduct('${esc(p.id)}')" title="刪除產品" class="need-editor text-rose-500 hover:bg-rose-50 p-1.5 rounded-lg transition">
+                        <button onclick="deleteProduct('${jsArg(p.id)}')" title="刪除產品" class="need-editor text-rose-500 hover:bg-rose-50 p-1.5 rounded-lg transition">
                             <i class="fa-solid fa-trash-can"></i>
                         </button>
                     </td>
@@ -1919,9 +1922,9 @@
                         </div>
                         <div class="text-xs text-slate-600">單件 ${p.partWeight.toFixed(1)}g ・ 料頭 ${p.runnerWeight.toFixed(1)}g ・ 每模 ${totalShotWeight}g</div>
                         <div class="flex gap-2 pt-1">
-                            <button onclick="viewProductSop('${esc(p.id)}')" class="flex-1 bg-indigo-50 text-indigo-700 border border-indigo-200 py-2 rounded-lg text-sm font-medium"><i class="fa-solid fa-sliders mr-1"></i>成型條件</button>
-                            <button onclick="openProductModal('${esc(p.id)}')" class="need-editor flex-1 bg-blue-50 text-blue-700 border border-blue-200 py-2 rounded-lg text-sm font-medium"><i class="fa-solid fa-pen mr-1"></i>編輯</button>
-                            <button onclick="deleteProduct('${esc(p.id)}')" class="need-editor px-3 bg-rose-50 text-rose-600 border border-rose-200 py-2 rounded-lg text-sm" title="刪除"><i class="fa-solid fa-trash-can"></i></button>
+                            <button onclick="viewProductSop('${jsArg(p.id)}')" class="flex-1 bg-indigo-50 text-indigo-700 border border-indigo-200 py-2 rounded-lg text-sm font-medium"><i class="fa-solid fa-sliders mr-1"></i>成型條件</button>
+                            <button onclick="openProductModal('${jsArg(p.id)}')" class="need-editor flex-1 bg-blue-50 text-blue-700 border border-blue-200 py-2 rounded-lg text-sm font-medium"><i class="fa-solid fa-pen mr-1"></i>編輯</button>
+                            <button onclick="deleteProduct('${jsArg(p.id)}')" class="need-editor px-3 bg-rose-50 text-rose-600 border border-rose-200 py-2 rounded-lg text-sm" title="刪除"><i class="fa-solid fa-trash-can"></i></button>
                         </div>
                     </div>`);
             });
@@ -2014,6 +2017,7 @@
             renderSearchableProductSelect(selectId);
         }
 
+        let prodFormOrig = {};   // 打開產品視窗時的出貨編號、顏色（存檔時沒改就不寫）
         function openProductModal(productId = null) {
             const modal = document.getElementById('product-modal');
             const title = document.getElementById('modal-title');
@@ -2039,6 +2043,7 @@
                 document.getElementById('prod-id').value = '';
             }
             renderProductColorChips(productId ? (window.appData.products.find(x => x.id === productId)?.colors || []) : []);
+            prodFormOrig = { shipCode: document.getElementById('prod-ship-code').value.trim().toUpperCase(), colors: JSON.stringify([...document.querySelectorAll('#prod-colors input:checked')].map(x => x.value)) };
             modal.classList.remove('hidden');
         }
 
@@ -2106,6 +2111,8 @@
 
             // 保留這個表單沒有的欄位（例如備貨頁寫入的資料），不要整筆蓋掉
             const old = window.appData.products.find(p => p.id === id) || {};
+            if (editId && product.shipCode === prodFormOrig.shipCode) delete product.shipCode;   // 沒改就保留雲端最新的（備貨頁可能剛改過）
+            if (editId && JSON.stringify(product.colors) === prodFormOrig.colors) delete product.colors;
             trackSave('save-state-product', window.api.saveProduct({ ...old, ...product }));
             productDirty = false;
             if (!editId && !window.appData.sops[id]) {
@@ -2118,7 +2125,7 @@
         function deleteProduct(productId) {
             const p = window.appData.products.find(x => x.id === productId);
             const logCount = window.appData.logs.filter(l => l.productId === productId).length;
-            if (!confirm(`確定刪除「${p?.name}」？\n其成型條件 SOP 會一併刪除${logCount ? `；${logCount} 筆歷史紀錄會保留並標示為已刪除產品` : ''}。`)) return;
+            if (!confirm(`確定刪除「${p?.name}」？\n其成型條件 SOP 會一併刪除${logCount ? `；${logCount} 筆歷史紀錄會保留並標示為已刪除產品` : ''}。\n備貨單有用到這個產品的話，品項會保留品名但連不到產品資料（要換成別的產品請用「合併重複產品」）。`)) return;
             window.api.deleteProduct(productId);
             showToast('產品資料已刪除');
         }
@@ -2585,7 +2592,7 @@
             const mainMid = (window.appData.sops[product.id] || {}).machineId || '';
             const active = (window.appData.machines || []).filter(m => m.active !== false);
             const opt = m => `<option value="${esc(m.id)}">${esc(m.code)}</option>`;
-            const btn = (mid, text) => `<button type="button" onclick="selectSopMachine('${esc(mid)}')" class="px-3 py-1.5 rounded-lg text-xs font-medium border ${sopMachineId === mid ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'}">${esc(text)}</button>`;
+            const btn = (mid, text) => `<button type="button" onclick="selectSopMachine('${jsArg(mid)}')" class="px-3 py-1.5 rounded-lg text-xs font-medium border ${sopMachineId === mid ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'}">${esc(text)}</button>`;
             const row = (mainMid || vers.length)
                 ? `<div class="flex flex-wrap gap-1.5">${btn('', `主條件（${mainMid ? machineCode(mainMid) : '未標機台'}）`)}${vers.map(mid => btn(mid, machineCode(mid))).join('')}</div>` : '';
             let tools = '';
@@ -2832,7 +2839,7 @@
                     <td class="py-3 px-4 text-xs text-slate-500 max-w-xs truncate" title="${esc(log.reason)}">${esc(log.reason) || '-'}</td>
                     <td class="py-3 px-4 text-xs text-slate-500 whitespace-nowrap">${esc(memberName(log.createdBy)) || '-'}</td>
                     <td class="need-editor py-3 px-4 text-center">
-                        <button onclick="deleteLog('${esc(log.id)}')" class="text-slate-400 hover:text-rose-600 transition">
+                        <button onclick="deleteLog('${jsArg(log.id)}')" class="text-slate-400 hover:text-rose-600 transition">
                             <i class="fa-solid fa-trash-can"></i>
                         </button>
                     </td>
@@ -2858,7 +2865,7 @@
                         ${matLine ? `<div class="text-xs text-emerald-700">${matLine}</div>` : ''}
                         ${log.reason ? `<div class="text-xs text-slate-600 bg-slate-50 rounded-lg p-2">${esc(log.reason)}</div>` : ''}
                         <div class="need-editor flex justify-end">
-                            <button onclick="deleteLog('${esc(log.id)}')" class="text-xs text-slate-400 hover:text-rose-600 px-2 py-1"><i class="fa-solid fa-trash-can mr-1"></i>刪除</button>
+                            <button onclick="deleteLog('${jsArg(log.id)}')" class="text-xs text-slate-400 hover:text-rose-600 px-2 py-1"><i class="fa-solid fa-trash-can mr-1"></i>刪除</button>
                         </div>
                     </div>`);
             });
@@ -3289,8 +3296,8 @@
                             <select id="req-role-${esc(r.email)}" class="bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs">
                                 <option value="operator">作業員</option><option value="editor">技術員</option><option value="admin">管理者</option>
                             </select>
-                            <button onclick="approveReq('${esc(r.email)}')" class="bg-emerald-600 text-white px-3 py-1 rounded-lg text-xs font-medium">核准</button>
-                            <button onclick="rejectReq('${esc(r.email)}')" class="bg-slate-200 text-slate-700 px-3 py-1 rounded-lg text-xs font-medium">拒絕</button>
+                            <button onclick="approveReq('${jsArg(r.email)}')" class="bg-emerald-600 text-white px-3 py-1 rounded-lg text-xs font-medium">核准</button>
+                            <button onclick="rejectReq('${jsArg(r.email)}')" class="bg-slate-200 text-slate-700 px-3 py-1 rounded-lg text-xs font-medium">拒絕</button>
                         </div>
                     </div>`).join('');
 
@@ -3305,8 +3312,8 @@
                         </div>
                         <div class="flex items-center gap-2">
                             ${m.email === me ? `<span class="text-xs font-semibold text-slate-600">${window.ROLE_LABEL[m.role]}</span>`
-                                : `${roleSelect(m.role, `changeRole('${esc(m.email)}', this.value)`)}
-                                   <button onclick="removeMember('${esc(m.email)}')" class="text-slate-400 hover:text-rose-600 p-1" title="移除權限"><i class="fa-solid fa-user-xmark"></i></button>`}
+                                : `${roleSelect(m.role, `changeRole('${jsArg(m.email)}', this.value)`)}
+                                   <button onclick="removeMember('${jsArg(m.email)}')" class="text-slate-400 hover:text-rose-600 p-1" title="移除權限"><i class="fa-solid fa-user-xmark"></i></button>`}
                         </div>
                     </div>`).join('');
         }
@@ -3645,7 +3652,7 @@
                         ? `<div class="text-[11px] font-semibold text-amber-600 mt-auto pt-1.5">⚠ ${patrolDurText(ago)}沒巡到</div>`
                         : `<div class="text-[11px] text-slate-400 mt-auto pt-1.5">${patrolTime(s.at)}</div>`;
                 }
-                return `<div ${canJump ? `onclick="patrolJumpTo('${esc(m.id)}')" ` : ''}class="border rounded-xl p-2.5 overflow-hidden flex flex-col ${canJump ? 'cursor-pointer active:scale-[0.98] transition' : ''} ${cls}">${band}<div class="flex justify-between items-center gap-1 text-sm font-bold text-slate-800 mb-0.5"><span class="whitespace-nowrap">${head}</span>${badge}</div>${body}</div>`;
+                return `<div ${canJump ? `onclick="patrolJumpTo('${jsArg(m.id)}')" ` : ''}class="border rounded-xl p-2.5 overflow-hidden flex flex-col ${canJump ? 'cursor-pointer active:scale-[0.98] transition' : ''} ${cls}">${band}<div class="flex justify-between items-center gap-1 text-sm font-bold text-slate-800 mb-0.5"><span class="whitespace-nowrap">${head}</span>${badge}</div>${body}</div>`;
             }).join('');
         }
 
