@@ -3023,21 +3023,32 @@
             if (!key) return null;
             const words = key.split(/\s+/);
             const priced = (window.appData.invMaterials || []).filter(m => m.active !== false && Number(m.lastPrice) > 0);
-            const byBaseColor = (m) => String(m.base || '').trim().toLowerCase() === words[0] && words.slice(1).includes(String(m.color || '').trim().toLowerCase());
+            // 基底材質不一定寫在第一個字（例「奇美 ABS PA-757」）：取第一個對得上原料基底的字，其餘當顏色等描述
+            const bi = quoteBaseIndex(words, priced);
+            const base = words[bi], rest = words.filter((_, i) => i !== bi);
+            const byBaseColor = (m) => String(m.base || '').trim().toLowerCase() === base && rest.includes(String(m.color || '').trim().toLowerCase());
             const byName = priced.filter(byBaseColor);
-            const byBase = priced.filter(m => String(m.base || '').trim().toLowerCase() === words[0]);
-            const noColor = words.slice(1).every(w => /流動$/.test(w));
-            const red = words[0] === 'pp' && noColor ? byBase.filter(m => /大紅|磚紅/.test(m.color || '')) : [];
+            const byBase = priced.filter(m => String(m.base || '').trim().toLowerCase() === base);
+            const noColor = rest.every(w => /流動$/.test(w));
+            const red = base === 'pp' && noColor ? byBase.filter(m => /大紅|磚紅/.test(m.color || '')) : [];
             const list = byName.length ? byName : (red.length ? red : byBase);
             return list.sort((a, b) => (b.lastPriceDate || '').localeCompare(a.lastPriceDate || ''))[0] || null;
+        }
+        // 材質文字裡第一個等於某原料基底（PP、ABS…）的字的位置；都對不到就用第一個字（照舊）
+        function quoteBaseIndex(words, mats) {
+            const bases = new Set(mats.map(m => String(m.base || '').trim().toLowerCase()).filter(Boolean));
+            const i = words.findIndex(w => bases.has(w));
+            return i < 0 ? 0 : i;
         }
         // 多色產品（顏色 ≥ 2，顏色在備貨頁設定）：各顏色最近進價相加 ÷ 有單價的顏色數，沒單價的顏色略過
         // 顏色對原料用「基底材質＋顏色名稱」，同色有好幾筆時取最近進貨的；一色都沒單價就回傳 null，退回單一原料的算法
         function findQuoteColorPrice(p) {
             const colors = p.colors || [];
             if (colors.length < 2) return null;
-            const base = String(p.material || '').trim().toLowerCase().split(/\s+/)[0].replace(/[^a-z]/g, '') || 'pp';
-            const priced = (window.appData.invMaterials || []).filter(m => m.active !== false && Number(m.lastPrice) > 0 && String(m.base || '').trim().toLowerCase() === base);
+            const words = String(p.material || '').trim().toLowerCase().split(/\s+/);
+            const all = (window.appData.invMaterials || []).filter(m => m.active !== false && Number(m.lastPrice) > 0);
+            const base = words[quoteBaseIndex(words, all)].replace(/[^a-z]/g, '') || 'pp';
+            const priced = all.filter(m => String(m.base || '').trim().toLowerCase() === base);
             const found = [], missing = [];
             colors.forEach(c => {
                 const m = priced.filter(x => x.color === c).sort((a, b) => (b.lastPriceDate || '').localeCompare(a.lastPriceDate || ''))[0];
