@@ -1215,10 +1215,14 @@
             }, 60);
         }
 
+        const seenOnce = new Set();   // 已經收到過第一次資料的監聽
         function listen(key, ref, onData, onError) {
             const unsub = fs.onSnapshot(ref, { includeMetadataChanges: true }, (snap) => {
                 syncMeta[key] = { fromCache: snap.metadata.fromCache, hasPendingWrites: snap.metadata.hasPendingWrites };
                 updateSyncBadge();
+                // 只有同步狀態變了（存上雲端、從快取轉成雲端）、資料沒變：只更新同步燈，不重算、不重畫
+                if (snap.docChanges && seenOnce.has(key) && !snap.docChanges().length) return;
+                seenOnce.add(key);
                 onData(snap);
                 scheduleRefresh();
             }, (err) => {
@@ -1232,6 +1236,7 @@
         function stopListeners() {
             unsubs.forEach(u => u());
             unsubs = [];
+            seenOnce.clear();
             Object.keys(syncMeta).forEach(k => delete syncMeta[k]);
         }
 
@@ -2745,6 +2750,11 @@
             });
         }
 
+        // 下模紀錄一次只畫最近 LOG_PAGE 筆，按「顯示更多」再多畫；合計仍算全部符合的紀錄
+        const LOG_PAGE = 100;
+        let logShowN = LOG_PAGE;
+        function showMoreLogs() { logShowN += LOG_PAGE; renderLogs(); }
+
         function renderLogs() {
             const tbody = document.getElementById('log-table-body');
             tbody.innerHTML = '';
@@ -2756,7 +2766,8 @@
 
             const filteredLogs = getFilteredLogs();
 
-            filteredLogs.forEach(log => {
+            filteredLogs.forEach((log, i) => {
+                if (i >= logShowN) { totalGood += log.goodQty; totalNg += log.ngQty; return; }
                 const product = window.appData.products.find(x => x.id === log.productId);
                 const prodName = product ? `${product.name} (${product.code})`
                     : (log.productName ? `${log.productName} (${log.productCode})【已刪除】` : '已刪除產品');
@@ -2821,6 +2832,12 @@
                     </div>`);
             });
             if (filteredLogs.length === 0) cards.innerHTML = '<div class="py-8 text-center text-slate-400 text-sm">沒有符合的紀錄</div>';
+            const more = filteredLogs.length - logShowN;
+            if (more > 0) {
+                const btn = `<button onclick="showMoreLogs()" class="text-sm text-blue-600 font-medium px-4 py-2">顯示更多（還有 ${more} 筆）</button>`;
+                tbody.insertAdjacentHTML('beforeend', `<tr><td colspan="12" class="py-2 text-center">${btn}</td></tr>`);
+                cards.insertAdjacentHTML('beforeend', `<div class="py-2 text-center">${btn}</div>`);
+            }
 
             const overallTotal = totalGood + totalNg;
             const overallYield = overallTotal > 0 ? ((totalGood / overallTotal) * 100).toFixed(1) : '0.0';
