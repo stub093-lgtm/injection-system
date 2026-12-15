@@ -458,7 +458,8 @@ function maxOdo() {
 function lastDayBefore(date) { return tk.days.filter(d => d.odo && d.date < date).sort((a, b) => b.date.localeCompare(a.date))[0]; }
 function dayDocId(date) { return 'd_' + date; }
 function frequentClients(n) {
-    const since = new Date(Date.now() - 120 * 864e5).toISOString().slice(0, 10);
+    const d = new Date(Date.now() - 120 * 864e5);   // 用本地日期，toISOString 是 UTC 凌晨會差一天
+    const since = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
     return TRUCK.clientRank(tk.days.filter(d => d.date >= since), {}).slice(0, n).map(c => c.name);
 }
 function serviceStatus() {
@@ -797,7 +798,7 @@ window.onFirstLoad = async function () {
                 + (prev && doc.liters ? `<div class="text-xs mt-1">這桶油耗：${fmt((odo - prev.odo) / doc.liters, 2)} km/L（${fmt(odo - prev.odo)} km）</div>` : '');
         } else if (pending.a === 'svc') {
             const item = (pending.i || '').trim() || '保養';
-            const doc = { id: nonce ? 's_' + nonce : `s_${date}_${item}`, kind: 'service', date, odo, item, source: 'shortcut' };
+            const doc = { id: nonce ? 's_' + nonce : `s_${date}_${item.replace(/[^\p{L}\p{N}_-]/gu, '_')}`, kind: 'service', date, odo, item, source: 'shortcut' };   // 項目只留文字數字當 ID，斜線、引號換成 _
             saveOrFlag(doc);
             msg = `<b>${esc(item)}已記錄 ✅</b><div class="text-sm mt-1">${md(date)}　里程 ${fmt(odo)}</div>`;
         }

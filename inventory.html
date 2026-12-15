@@ -704,6 +704,7 @@ function renderMoves() {
 }
 function confirmDeleteMove(id) {
     if (!isAdmin()) return;
+    if (inv.moves.some(x => x.type === 'return' && x.drawId === id)) { toast('這筆領料已經有退料單，請先刪退料單再刪領料'); return; }   // 只刪領料會讓庫存算多
     if (confirmTwice !== id) { confirmTwice = id; toast('再按一次「刪除」確認'); setTimeout(() => { if (confirmTwice === id) confirmTwice = null; }, 3000); return; }
     confirmTwice = null; api.deleteMove(id); toast('已刪除');
 }
