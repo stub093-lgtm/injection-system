@@ -758,13 +758,13 @@
             </div>
 
             <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 overflow-hidden">
-                <div class="p-4 border-b border-slate-200 bg-slate-50">
-                    <h3 class="font-bold text-slate-800 text-sm flex items-center gap-2">
+                <button type="button" onclick="togglePatrolHistory()" class="w-full p-4 bg-slate-50 text-left">
+                    <h3 class="font-bold text-slate-800 text-base flex items-center gap-2">
                         <i class="fa-solid fa-clock-rotate-left text-slate-600"></i>
-                        最近的巡機紀錄（近 60 天）
+                        <span id="patrol-history-title">最近巡機紀錄</span>
                     </h3>
-                </div>
-                <div id="patrol-history" class="divide-y divide-slate-200"></div>
+                </button>
+                <div id="patrol-history" class="hidden border-t border-slate-200 p-3 space-y-3 bg-slate-50"></div>
             </div>
         </section>
 
@@ -3825,18 +3825,42 @@
             const me = window.currentUser?.email || '';
             const isAdmin = window.currentUser?.role === 'admin';
             const box = document.getElementById('patrol-history');
-            box.innerHTML = all.length ? all.slice(0, 40).map(c => {
+            const shown = all.slice(0, 40);
+            const open = patrolHistoryOpen();
+            box.classList.toggle('hidden', !open);
+            document.getElementById('patrol-history-title').textContent = `最近巡機紀錄（${shown.length} 圈）${open ? '▾' : '▸'}`;
+            box.innerHTML = all.length ? shown.map(c => {
                 const list = Object.values(c.machines || {});
-                const summary = list.map(s => `${esc(s.code)} ${s.status === 'stop' ? `停機（${esc(s.reason || '')}）` : `${esc(s.productName || '')}${s.color ? '/' + esc(s.color) : ''}${s.shots != null ? ` 模數 ${esc(s.shots)}` : ''}`}`).join('、');
+                // 一台一行：#03 生產中・品名/顏色・模數 1250・33s；停機只寫原因；備註另起一行小字
+                const lines = list.map(s => {
+                    const parts = s.status === 'stop' ? [esc(s.reason || '停機')]
+                        : ['生產中', s.productName ? esc(s.productName) + (s.color ? '/' + esc(s.color) : '') : '', s.shots != null ? `模數 ${esc(s.shots)}` : '', s.cycle != null ? `${esc(s.cycle)}s` : ''];
+                    return `<div><span class="font-semibold">${esc(s.code)}</span> ${parts.filter(Boolean).join('・')}</div>`
+                        + (s.note ? `<div class="text-sm text-slate-500 pl-4 -mt-1">${esc(s.note)}</div>` : '');
+                }).join('');
                 const canFix = patrolCanRecord() && recent.includes(c.id) && (isAdmin || (c.by && c.by === me));
                 const btns = (canFix ? `<button onclick="editPatrol('${esc(c.id)}')" class="text-xs text-blue-600 px-2 py-1"><i class="fa-solid fa-pen mr-1"></i>修改</button>` : '')
                     + (isAdmin ? `<button onclick="deletePatrol('${esc(c.id)}')" class="text-xs text-slate-400 hover:text-rose-600 px-2 py-1"><i class="fa-solid fa-trash-can mr-1"></i>刪除</button>` : '');
-                return `<div class="p-3 text-sm">
-                    <div class="flex justify-between gap-2"><span class="font-semibold text-slate-800">${patrolTime(c.at)} ${c.kind === 'change' ? '換模' : '巡機'}・${list.length} 台</span><span class="text-xs text-slate-400">${esc(c.byName || c.by || '')}</span></div>
-                    <div class="text-xs text-slate-500 mt-0.5">${summary}</div>
-                    ${btns ? `<div class="flex justify-end">${btns}</div>` : ''}
+                return `<div class="bg-white border border-slate-200 rounded-xl p-3">
+                    <div class="flex justify-between items-start gap-2">
+                        <div><div class="text-lg font-bold text-slate-800">${patrolTime(c.at)}</div>
+                            <div class="text-xs text-slate-400">${c.kind === 'change' ? '換模' : '巡機'}・${list.length} 台・${esc(c.byName || c.by || '')}</div></div>
+                        ${btns ? `<div class="flex shrink-0">${btns}</div>` : ''}
+                    </div>
+                    <div class="text-base text-slate-700 leading-relaxed mt-2 space-y-1.5">${lines}</div>
                 </div>`;
             }).join('') : '<p class="p-4 text-sm text-slate-400">還沒有巡機紀錄</p>';
+        }
+        // 最近巡機紀錄預設收起來；展開狀態記在這台手機（讀不到就當收起來）
+        let patrolHistoryMem = null;   // localStorage 不能用時（無痕模式）先記在這裡
+        function patrolHistoryOpen() {
+            if (patrolHistoryMem !== null) return patrolHistoryMem;
+            try { return localStorage.getItem('patrolHistoryOpen') === '1'; } catch (e) { return false; }
+        }
+        function togglePatrolHistory() {
+            patrolHistoryMem = !patrolHistoryOpen();
+            try { localStorage.setItem('patrolHistoryOpen', patrolHistoryMem ? '1' : '0'); } catch (e) {}
+            renderPatrolHistory();
         }
 
         function editPatrol(id) {
