@@ -308,7 +308,7 @@ const PREP = (() => {
             if (/^[-—]?$/.test(r.shipCode)) r.shipCode = '';
             cs.split(/[、,，;；]/).map(x => x.trim()).filter(Boolean).forEach(piece => {
                 const mm = piece.match(/^(.*?)\s*[xX×*:：]?\s*(\d+)\s*件?$/);
-                if (!mm || !(+mm[2] > 0)) { r.errors.push(`「${piece}」看不出件數`); return; }
+                if (!mm || !(+mm[2] > 0) || /[-−–—.．/／~～+＋]$/.test(mm[1])) { r.errors.push(`「${piece}」看不出件數`); return; }
                 let color = mm[1].trim(); if (color === '不分色') color = '';
                 const ex = r.items.find(x => x.color === color);
                 if (ex) ex.qty += +mm[2]; else r.items.push({ color, qty: +mm[2] });
@@ -574,7 +574,7 @@ const $ = (id) => document.getElementById(id);
 function esc(v) { return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 function todayLocal(offset = 0) { const d = new Date(); d.setDate(d.getDate() + offset); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
 const canEdit = () => ['admin', 'editor'].includes(window.currentUser?.role);
-const toInt = (v) => { const n = parseInt(String(v).replace(/[^\d-]/g, ''), 10); return Number.isFinite(n) ? n : NaN; };
+const toInt = (v) => { const s = String(v).trim(); return /^\d+$/.test(s) ? Number(s) : NaN; };   // 只收整數，1.5、-3、1e2 都不收
 
 window.toast = function (msg) {
     const t = $('toast'); t.textContent = msg; t.style.opacity = 1;
@@ -775,7 +775,7 @@ function lineRow(o, l) {
         return `<div class="line rounded-xl bg-white p-2.5 flex items-center gap-2">
             ${color}
             <span class="text-sm text-slate-500 ml-auto">單上</span>
-            <input type="number" inputmode="numeric" min="0" value="${qty}" onchange="editQty('${l.id}', this.value)" class="w-20 border border-slate-300 rounded-lg px-2 py-2 text-center font-bold">
+            <input type="number" inputmode="numeric" min="0" value="${qty}" onchange="editQty('${l.id}', this)" class="w-20 border border-slate-300 rounded-lg px-2 py-2 text-center font-bold">
             <span class="text-sm text-slate-500">件</span>
             <button onclick="removeLine('${l.id}')" class="w-10 h-10 rounded-lg bg-red-50 text-red-600"><i class="fa-solid fa-trash-can"></i></button>
         </div>`;
@@ -876,8 +876,9 @@ function submitPicked(e) {
     dlg.close();
     return false;
 }
-function editQty(lid, v) {
-    const n = toInt(v); if (!(n >= 0)) return toast('件數要是 0 以上的數字');
+function editQty(lid, inp) {
+    const n = toInt(inp.value);
+    if (!(n >= 0)) { inp.value = Number(lineOf(lid)?.qty) || 0; return toast('件數要是 0 以上的整數'); }   // 沒存進去，畫面改回原本的件數
     api.setQty(detailId, lid, n);
 }
 function removeLine(lid) { const l = lineOf(lid); if (l && confirm(`刪除「${l.name}${l.color ? ' ' + l.color : ''}」這一行？`)) api.removeLine(detailId, lid); }
@@ -974,7 +975,7 @@ function submitAddColors() {
     for (const inp of document.querySelectorAll('.add-qty')) {
         if (inp.value.trim() === '') continue;
         const n = toInt(inp.value);
-        if (!(n > 0)) return toast('件數要是大於 0 的數字');
+        if (!(n > 0)) return toast('件數要是大於 0 的整數');
         items.push({ color: inp.dataset.color, qty: n });
     }
     if (!items.length) return toast('至少填一個顏色的件數');
