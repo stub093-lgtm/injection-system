@@ -332,7 +332,8 @@
                     <select id="sop-product-select" onchange="onSopProductChange()" class="w-full bg-slate-50 border border-slate-300 text-slate-800 rounded-xl px-4 py-2.5 text-sm font-medium focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition">
                         <!-- 動態填入 -->
                     </select>
-                    <p id="sop-last-run" class="text-xs text-slate-500 mt-1.5"></p>
+                    <p id="sop-next-note" class="hidden mt-2 bg-amber-100 border-2 border-amber-400 text-amber-950 rounded-xl px-3 py-2 text-base font-bold whitespace-pre-line break-words"></p>
+                    <p id="sop-last-run" class="text-xs text-slate-500 mt-1.5 whitespace-pre-line"></p>
                     <div id="sop-machine-bar" class="mt-2"></div>
                 </div>
                 <div class="flex flex-wrap items-center gap-2.5">
@@ -611,6 +612,7 @@
                         <select id="log-product-select" onchange="updateLogStandardPreview()" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none">
                             <!-- 動態載入 -->
                         </select>
+                        <p id="log-cur-note" class="hidden mt-2 bg-amber-100 border-2 border-amber-400 text-amber-950 rounded-xl px-3 py-2 text-base font-bold whitespace-pre-line break-words"></p>
                         <p id="log-last-run" class="text-xs text-slate-500 mt-1"></p>
                     </div>
                     <div class="sm:col-span-2">
@@ -637,12 +639,17 @@
                     <div class="sm:col-span-2">
                         <label class="block text-xs font-semibold text-slate-600 mb-1">接著上的產品（選填，會記到機台巡檢看板）</label>
                         <input type="search" id="log-next-search" oninput="onProductSearch('log-next-select')" placeholder="打品名幾個字搜尋" autocomplete="off" class="w-full mb-1.5 bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none">
-                        <select id="log-next-select" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none"></select>
+                        <select id="log-next-select" onchange="renderNextNote(this.value, 'log-next-note')" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none"></select>
+                        <p id="log-next-note" class="hidden mt-2 bg-amber-100 border-2 border-amber-400 text-amber-950 rounded-xl px-3 py-2 text-base font-bold whitespace-pre-line break-words"></p>
                         <div id="log-next-color" class="mt-1.5"></div>
                     </div>
                     <div class="sm:col-span-2">
                         <label class="block text-xs font-semibold text-slate-600 mb-1">工單區間 / 下模異常備註 (選填)</label>
                         <input type="text" id="log-reason" placeholder="如：11/01~11/03 產程下模..." class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none">
+                    </div>
+                    <div class="sm:col-span-2 lg:col-span-5">
+                        <label class="block text-xs font-semibold text-amber-800 mb-1">這副模具下次上模要注意（選填；上次寫的會自動帶出來，處理好了就清掉）</label>
+                        <input type="text" id="log-note-next" maxlength="200" placeholder="如：水路接頭會漏，先換" autocomplete="off" class="w-full bg-amber-50 border border-amber-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-amber-500 outline-none">
                     </div>
                     <div class="flex items-end">
                         <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-4 rounded-xl text-sm shadow-sm transition flex items-center justify-center space-x-1.5">
@@ -1954,7 +1961,7 @@
         // keepCurrent：成型條件頁打字時不可偷偷換掉目前產品（會跳過「未儲存」確認），所以目前產品一律留在選單最上面
         const PRODUCT_SEARCH = {
             'log-product-select':   { search: 'log-product-search',   count: 'log-product-count',   after: () => updateLogStandardPreview() },
-            'log-next-select':      { search: 'log-next-search', blank: '（不填，這台先空著＝換模中）' },
+            'log-next-select':      { search: 'log-next-search', blank: '（不填，這台先空著＝換模中）', after: () => renderNextNote(document.getElementById('log-next-select').value, 'log-next-note') },
             'sop-product-select':   { search: 'sop-product-search',   count: 'sop-product-count',   keepCurrent: true },
             'calc-product-select':  { search: 'calc-product-search',  count: 'calc-product-count',  after: () => runScheduleCalc() },
             'quote-product-select': { search: 'quote-product-search', count: 'quote-product-count', after: () => runQuoteCalc() }
@@ -2367,7 +2374,8 @@
         function loadSopForSelectedProduct() {
             const prodId = document.getElementById('sop-product-select').value;
             const product = window.appData.products.find(x => x.id === prodId);
-            renderLastRunHint(product ? prodId : '', 'sop-last-run');
+            renderNextNote(product ? prodId : '', 'sop-next-note');
+            renderLastRunHint(product ? prodId : '', 'sop-last-run', 3);
             if (!product) {
                 document.getElementById('sop-card-partno').textContent = '';
                 document.getElementById('sop-card-partname').textContent = '請先新增產品';
@@ -2660,20 +2668,56 @@
 
         // ===== 上次下模提示 =====
         // 上模不登記，所以用這個產品最近一筆下模紀錄（日期、機台、備註）提醒上次的狀況；用 textContent 不必 esc()
-        function renderLastRunHint(prodId, hintId) {
+        // count＞1 時列最近幾次，多顯示週期與不良率（成型條件頁用）
+        function renderLastRunHint(prodId, hintId, count = 1) {
             const el = document.getElementById(hintId);
             if (!el) return;
             if (!prodId) { el.textContent = ''; return; }
-            const last = window.appData.logs
+            const runs = productLogs(prodId).slice(0, count);
+            if (!runs.length) { el.textContent = '上次下模：還沒有紀錄'; return; }
+            el.textContent = runs.map((l, i) => {
+                const total = (Number(l.goodQty) || 0) + (Number(l.ngQty) || 0);
+                const detail = count > 1 ? `・週期 ${l.cycleTime ?? '?'} 秒・不良 ${total ? ((Number(l.ngQty) || 0) / total * 100).toFixed(1) : '?'}%` : '';
+                return `${i ? '再前一次' : '上次下模'}：${l.date || '?'}・機台 ${l.machine || '?'}${detail}・備註：${l.reason || '無'}`;
+            }).join('\n');
+        }
+
+        // 某產品的下模紀錄，新到舊
+        function productLogs(prodId) {
+            return window.appData.logs
                 .filter(l => l.productId === prodId)
-                .sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || '').localeCompare(a.createdAt || ''))[0];
-            if (!last) { el.textContent = '上次下模：還沒有紀錄'; return; }
-            el.textContent = `上次下模：${last.date || '?'}・機台 ${last.machine || '?'}・備註：${last.reason || '無'}`;
+                .sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || '').localeCompare(a.createdAt || ''));
+        }
+
+        // ===== 下次上模要注意 =====
+        // 存在下模紀錄的 nextNote；看最近一筆「有這個欄位」的紀錄，空白＝已處理。功能上線前的舊紀錄沒有這個欄位，跳過
+        function nextNoteOf(prodId) {
+            const log = prodId ? productLogs(prodId).find(l => typeof l.nextNote === 'string') : null;
+            return log?.nextNote ? log : null;
+        }
+
+        function renderNextNote(prodId, elId) {
+            const el = document.getElementById(elId);
+            const log = nextNoteOf(prodId);
+            el.classList.toggle('hidden', !log);
+            el.textContent = log ? `上模要注意：${log.nextNote}\n（${log.date || '?'} 下模時寫的）` : '';
+        }
+
+        // 下模表單：帶出上次寫的，避免沒處理完的事因為沒重打就消失；使用者打過或清掉的內容，同一個產品不覆蓋
+        function fillNextNote(prodId) {
+            const el = document.getElementById('log-note-next');
+            const untouched = el.value === (el.dataset.auto || '');
+            const changed = el.dataset.prod !== prodId;
+            if (untouched || (changed && !el.value)) el.value = el.dataset.auto = nextNoteOf(prodId)?.nextNote || '';
+            el.dataset.prod = prodId;
         }
 
         function updateLogStandardPreview() {
             const prodId = document.getElementById('log-product-select').value;
             renderLastRunHint(prodId, 'log-last-run');
+            renderNextNote(prodId, 'log-cur-note');
+            renderNextNote(document.getElementById('log-next-select').value, 'log-next-note');
+            fillNextNote(prodId);
             const hours = parseFloat(document.getElementById('log-hours').value) || 0;
             const product = window.appData.products.find(x => x.id === prodId);
             const machineId = document.getElementById('log-machine').value;
@@ -2729,6 +2773,7 @@
                 goodQty: parseInt(document.getElementById('log-good-qty').value, 10) || 0,
                 ngQty: parseInt(document.getElementById('log-ng-qty').value, 10) || 0,
                 reason: document.getElementById('log-reason').value.trim(),
+                nextNote: document.getElementById('log-note-next').value.trim(),
                 createdAt: new Date().toISOString(),
                 createdBy: window.currentUser?.email || ''
             };
@@ -2745,7 +2790,9 @@
             document.getElementById('log-good-qty').value = '';
             document.getElementById('log-ng-qty').value = '0';
             document.getElementById('log-reason').value = '';
+            document.getElementById('log-note-next').value = document.getElementById('log-note-next').dataset.auto = '';
             clearProductSearch('log-product-select');
+            updateLogStandardPreview();
             showToast(isToday ? '產程結案紀錄已新增' : '產程結案紀錄已新增（不是今天的下模，不會寫進機台巡檢）');
         }
 
